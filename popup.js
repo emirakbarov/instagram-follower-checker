@@ -4,7 +4,7 @@
 
 const STALE_MS = 5 * 60 * 1000; // no progress for this long = the run was abandoned
 const RUN_KEYS = ["job", "status", "progress", "progressState", "heartbeat", "error", "warnings",
-    "stats", "meta", "followers", "followings", "dontFollowMeBack", "iDontFollowBack"];
+    "stats", "meta", "changes", "followers", "followings", "dontFollowMeBack", "iDontFollowBack"];
 const PREF_KEYS = ["lastUsername", "hideVerified", "darkMode"];
 const isInstagram = (url) => /^https:\/\/www\.instagram\.com\//.test(url || "");
 const fmt = (n) => Number(n).toLocaleString("en-GB");
@@ -94,8 +94,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         await chrome.storage.local.set({ job, status: "running", heartbeat: Date.now() });
         wantNewCheck = false;
         try {
-            // follow-data.js defines fetchFollowData; run-job.js starts it and returns at once
-            await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["follow-data.js", "run-job.js"] });
+            // follow-data.js + history.js define helpers; run-job.js starts the check and returns at once
+            await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["follow-data.js", "history.js", "run-job.js"] });
         } catch (err) {
             await chrome.storage.local.set({ status: "error", error: "Couldn't run in this tab: " + ((err && err.message) || err) });
             chrome.tabs.create({ url: resultsUrl });

@@ -21,7 +21,22 @@
             onProgress: (text, state) => set({ progress: text, progressState: JSON.stringify(state), heartbeat: Date.now() }),
             shouldStop: stale,
         });
+        // follower history (your own account only). An incomplete download would
+        // look like people unfollowing, so those checks aren't compared or saved.
+        let changes;
+        if (!data.meta.ownAccount) changes = { skipped: "notOwn" };
+        else if (data.warnings.length) changes = { skipped: "incomplete" };
+        else {
+            const { history } = await chrome.storage.local.get("history");
+            const r = recordCheck(history, {
+                accountId: data.meta.accountId, username: data.meta.username, t: data.meta.finishedAt,
+                followers: data.everyone.followers, following: data.everyone.following,
+            });
+            changes = r.changes;
+            if (!stale()) await chrome.storage.local.set({ history: r.history });
+        }
         await set({
+            changes: JSON.stringify(changes),
             followers: JSON.stringify(data.followers),
             followings: JSON.stringify(data.followings),
             dontFollowMeBack: JSON.stringify(data.dontFollowMeBack),
