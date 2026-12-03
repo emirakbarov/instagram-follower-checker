@@ -33,6 +33,7 @@ document.getElementById("username-form").addEventListener("submit", async (e) =>
                         followings: JSON.stringify(data.followings),
                         dontFollowMeBack: JSON.stringify(data.dontFollowMeBack),
                         iDontFollowBack: JSON.stringify(data.iDontFollowBack),
+                        ...(data.warnings.length ? { error: data.warnings.join("\n") } : {}),
                     });
                     console.log("[Follower Checker] done");
                 } catch (err) {

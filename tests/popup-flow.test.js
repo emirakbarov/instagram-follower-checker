@@ -77,6 +77,7 @@ async function runPopup({ tabUrl, fetchImpl, username = "emir" }) {
 
 const okFetch = async (url) => {
     const u = new URL(url);
+    if (u.pathname.endsWith("/info/")) return { ok: true, status: 200, json: async () => ({ user: { username: "emir", follower_count: 2, following_count: 2 } }) };
     if (u.pathname.includes("web_profile_info")) return { ok: true, status: 200, json: async () => ({ data: { user: { id: "1" } } }) };
     if (u.pathname.endsWith("/followers/")) return { ok: true, status: 200, json: async () => ({ users: [{ username: "a", full_name: "A" }, { username: "b", full_name: "B" }] }) };
     return { ok: true, status: 200, json: async () => ({ users: [{ username: "b", full_name: "B" }, { username: "c", full_name: "C" }] }) };

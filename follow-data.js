@@ -76,26 +76,51 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     // 1. username -> numeric user id
     const userId = await lookupUserId(username);
 
+    // expected totals, used to detect an incomplete download
+    const infoNotes = [];
+    const info = await tryJson("https://www.instagram.com/api/v1/users/" + userId + "/info/", infoNotes);
+    const expected = {
+        followers: info && info.user ? info.user.follower_count : undefined,
+        following: info && info.user ? info.user.following_count : undefined,
+    };
+
     // 2. paginate a friendship list (followers or following) via max_id cursors
     const fetchList = async (kind) => {
         const out = [];
-        let maxId = null;
+        const seen = new Set();
+        let fetched = 0, pages = 0, maxId = null;
         do {
             let url = "https://www.instagram.com/api/v1/friendships/" + userId + "/" + kind + "/?count=" + opts.pageSize;
             if (maxId) url += "&max_id=" + encodeURIComponent(maxId);
             const json = await getJson(url);
+            pages++;
             for (const u of json.users || []) {
+                if (seen.has(u.username)) continue; // pages can overlap
+                seen.add(u.username);
+                fetched++;
                 if (removeVerifiedAccounts && u.is_verified) continue;
                 out.push({ username: u.username, full_name: u.full_name || "" });
             }
             maxId = json.next_max_id || null;
             if (maxId) await sleep(opts.pageDelayMs); // be gentle: avoid action blocks
-        } while (maxId);
-        return out;
+        } while (maxId && pages < 1000);
+        return { list: out, fetched, pages };
     };
 
-    const followers = await fetchList("followers");
-    const followings = await fetchList("following");
+    const fr = await fetchList("followers");
+    const fg = await fetchList("following");
+    const followers = fr.list, followings = fg.list;
+
+    const warnings = [];
+    const check = (label, got, want, pages) => {
+        if (typeof want === "number" && got < want) {
+            warnings.push(label + ": fetched " + got + " of " + want + " (" + pages + " pages). The list is incomplete, so the comparison lists will be wrong.");
+        }
+    };
+    check("Followers", fr.fetched, expected.followers, fr.pages);
+    check("Following", fg.fetched, expected.following, fg.pages);
+    if (typeof expected.following !== "number") warnings.push("Couldn't read profile totals to verify completeness (" + infoNotes.join(" | ") + ").");
+    console.log("[Follower Checker]", { userId, expected, followers: fr, following: fg });
 
     // 3. set differences in O(n + m) using Sets
     const followerSet = new Set(followers.map((u) => u.username));
@@ -103,7 +128,8 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     const dontFollowMeBack = followings.filter((u) => !followerSet.has(u.username));
     const iDontFollowBack = followers.filter((u) => !followingSet.has(u.username));
 
-    return { followers, followings, dontFollowMeBack, iDontFollowBack };
+    return { followers, followings, dontFollowMeBack, iDontFollowBack, warnings,
+             stats: { expected, fetched: { followers: fr.fetched, following: fg.fetched } } };
 }
 
 if (typeof module !== "undefined") module.exports = { fetchFollowData };

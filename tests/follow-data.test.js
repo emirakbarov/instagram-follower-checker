@@ -53,8 +53,8 @@ test("computes all four lists across multiple pages", async () => {
         assert.strictEqual(c.init.credentials, "include");
         assert.strictEqual(c.init.headers["X-IG-App-ID"], "936619743392459");
     }
-    // 1 profile call + 3 follower pages + 2 following pages
-    assert.strictEqual(calls.length, 6);
+    // 1 profile call + 1 info call + 3 follower pages + 2 following pages
+    assert.strictEqual(calls.length, 7);
 });
 
 test("normalises '@Emir ' input", async () => {
@@ -77,7 +77,7 @@ test("retries on 429 then succeeds", async () => {
     });
     const r = await fetchFollowData("emir", false, FAST);
     assert.strictEqual(r.followers.length, 1);
-    assert.strictEqual(calls.length, 5);
+    assert.strictEqual(calls.length, 6);
 });
 
 test("gives a clear error when not logged in", async () => {
@@ -109,4 +109,16 @@ test("falls back to the ds_user_id cookie when profile lookup 404s", async () =>
 
 test("rejects empty input", async () => {
     await assert.rejects(fetchFollowData("  ", false, FAST), /enter a username/);
+});
+
+test("warns when a list comes back shorter than the profile total", async () => {
+    mockInstagram({ followers: [u("a"), u("b")], following: [u("a")] });
+    const realFetch = global.fetch;
+    global.fetch = async (url, init) => {
+        if (new URL(url).pathname === "/api/v1/users/123/info/") return { ok: true, status: 200, json: async () => ({ user: { username: "emir", follower_count: 2, following_count: 5 } }) };
+        return realFetch(url, init);
+    };
+    const r = await fetchFollowData("emir", false, FAST);
+    assert.strictEqual(r.warnings.length, 1);
+    assert.match(r.warnings[0], /Following: fetched 1 of 5/);
 });
