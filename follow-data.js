@@ -129,7 +129,9 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     // reshuffle between pages, so one pass is usually enough. (Instagram only allows
     // this sort on your own account; other lists use the default order.)
     const ownAccount = userId === cookieId;
-    const hidden = {};
+    const hidden = {}, everyone = {};
+    // Instagram's permanent account id: survives username changes
+    const idOf = (u) => String(u.pk || u.pk_id || u.id || u.username);
     const fetchList = async (kind, label, want) => {
         const byName = new Map();
         let size = opts.pageSize;
@@ -196,11 +198,14 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
         if (typeof want === "number" && byName.size < want && dupesByPass.at(-1) > 0) {
             warnings.push(label + ": found " + byName.size + " of " + want + " accounts. Instagram didn't return the rest, so a few people may be in the wrong list.");
         }
+        // full, unfiltered list for history snapshots (so hiding verified accounts
+        // never looks like people unfollowing): [id, username, full name]
+        everyone[kind] = [...byName.values()].map((u) => [idOf(u), u.username, u.full_name || ""]);
         const list = [];
         hidden[kind] = 0;
         for (const u of byName.values()) {
             if (removeVerifiedAccounts && u.is_verified) { hidden[kind]++; continue; }
-            list.push({ username: u.username, full_name: u.full_name || "" });
+            list.push({ id: idOf(u), username: u.username, full_name: u.full_name || "" });
         }
         return list;
     };
@@ -222,11 +227,13 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     console.log("[Follower Checker] stats", stats);
     const meta = {
         username,
+        accountId: String(userId),
+        ownAccount,
         confirmed,
         hiddenVerified: removeVerifiedAccounts ? hidden : null,
         finishedAt: Date.now(),
     };
-    return { followers, followings, dontFollowMeBack, iDontFollowBack, warnings, stats, meta };
+    return { followers, followings, dontFollowMeBack, iDontFollowBack, warnings, stats, meta, everyone };
 }
 
 if (typeof module !== "undefined") module.exports = { fetchFollowData };

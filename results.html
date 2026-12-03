@@ -57,8 +57,28 @@
     li.empty { padding: 36px 16px; text-align: center; color: var(--muted); }
     li.empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
 
+    .changes { padding: 16px; display: grid; gap: 12px; }
+    .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .section-head h2 { margin: 0; font-size: 15px; }
+    .section-head span { font-size: 12.5px; color: var(--muted); }
+    .changes-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .changes .stat { box-shadow: none; background: var(--surface-2); }
+    .stat.gain .v { color: var(--good); }
+    .stat.loss .v { color: #e5484d; }
+    #changesNote { margin: 0; font-size: 13px; color: var(--muted); }
+    .chartcard { padding: 16px; display: grid; gap: 10px; }
+    .legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+    #chart svg { width: 100%; height: auto; display: block; }
+    #chart .grid { stroke: var(--border); }
+    #chart .axis { fill: var(--faint); font-size: 11px; }
+    #chart .l-followers { stroke: var(--accent); }
+    #chart .l-following { stroke: var(--accent-2); }
+    #chart .d-followers { fill: var(--accent); }
+    #chart .d-following { fill: var(--accent-2); }
+    #chartHint { margin: 0; font-size: 13px; color: var(--muted); }
+    .footer { display: flex; justify-content: center; gap: 16px; align-items: center; font-size: 12px; color: var(--faint); }
     #infoLine { font-size: 13px; color: var(--muted); margin: 12px 2px 0; }
-    #statsLine { font-size: 12px; color: var(--faint); text-align: center; }
 
     #copiedNotice {
       position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
@@ -99,7 +119,16 @@
     <div class="notice notice-warn" id="warnBox" hidden></div>
 
     <div id="resultsArea" hidden>
-      <div class="summary">
+      <section class="card changes" id="changesBox" hidden>
+        <div class="section-head"><h2>Since your last check</h2><span id="changesSince"></span></div>
+        <div class="changes-grid">
+          <button class="stat tab-button gain" type="button" data-tab="newFollowers"><span class="k">New followers</span><span class="v" id="newFollowers-count">0</span></button>
+          <button class="stat tab-button loss" type="button" data-tab="lostFollowers"><span class="k">Unfollowed you</span><span class="v" id="lostFollowers-count">0</span></button>
+        </div>
+        <p id="changesNote" hidden></p>
+      </section>
+      <div class="notice notice-warn" id="historyNote" hidden style="margin-bottom:18px;"></div>
+      <div class="summary" style="margin-top:18px;">
         <button class="stat tab-button active" type="button" data-tab="dontFollowMeBack"><span class="k">Don't follow you back</span><span class="v" id="dontFollowMeBack-count">0</span></button>
         <button class="stat tab-button" type="button" data-tab="iDontFollowBack"><span class="k">You don't follow back</span><span class="v" id="iDontFollowBack-count">0</span></button>
         <button class="stat tab-button" type="button" data-tab="followers"><span class="k">Followers</span><span class="v" id="followers-count">0</span></button>
@@ -109,6 +138,7 @@
 
       <section class="card listcard" style="margin-top:18px;">
         <div class="toolbar">
+          <h2 id="listTitle" style="margin:0 4px 0 4px; font-size:15px; white-space:nowrap;"></h2>
           <label class="search">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
             <input id="search" type="search" placeholder="Search by username or name" autocomplete="off">
@@ -121,10 +151,24 @@
         <div id="iDontFollowBack" class="tab-content"><ul class="rows" id="iDontFollowBack-list"></ul></div>
         <div id="followers" class="tab-content"><ul class="rows" id="followers-list"></ul></div>
         <div id="followings" class="tab-content"><ul class="rows" id="followings-list"></ul></div>
+        <div id="newFollowers" class="tab-content"><ul class="rows" id="newFollowers-list"></ul></div>
+        <div id="lostFollowers" class="tab-content"><ul class="rows" id="lostFollowers-list"></ul></div>
+      </section>
+
+      <section class="card chartcard" style="margin-top:18px;">
+        <div class="section-head">
+          <h2>Over time</h2>
+          <div class="legend"><span><i style="background:var(--accent)"></i>Followers</span><span><i style="background:var(--accent-2)"></i>Following</span></div>
+        </div>
+        <div id="chart"></div>
+        <p id="chartHint" hidden></p>
       </section>
     </div>
 
-    <p id="statsLine" hidden></p>
+    <div class="footer">
+      <span id="statsLine" hidden></span>
+      <button class="btn-link" type="button" id="clearHistoryBtn" style="font-size:12px;">Clear history</button>
+    </div>
   </div>
   <div id="copiedNotice" hidden>Copied to clipboard</div>
   <script src="results.js"></script>

@@ -132,6 +132,7 @@ test("full run: progress in popup + results, then lists, counts, clickable rows,
     assert.deepStrictEqual(rows(results, "dontFollowMeBack"), ["celeb", "c"]);
     assert.strictEqual(results.els["iDontFollowBack-count"].textContent, "2");
     assert.strictEqual(results.els.showing.textContent, "2 accounts");
+    assert.strictEqual(results.els.listTitle.textContent, "Don't follow you back");
     const link = results.els["dontFollowMeBack-list"].children[0].children[0];
     assert.strictEqual(link.className, "row");
     assert.strictEqual(link.href, "https://www.instagram.com/celeb/");
@@ -271,4 +272,122 @@ test("dark mode toggle is remembered", async () => {
     assert.strictEqual(b.storage.store.darkMode, true);
     const popup = await openPopup(b);
     assert.strictEqual(popup.documentElement.classList.contains("dark"), true);
+});
+
+// ---------- follower history ----------
+async function runCheck(b, { username = "emir", hideVerified = false } = {}) {
+    const popup = await openPopup(b);
+    {
+        popup.els.username.value = username;
+        popup.els["verified-bool"].checked = hideVerified;
+        // a finished check leaves the popup on "Last check"; press New check first
+        if (!popup.els.doneBox.hidden) await popup.els.newCheckBtn.dispatch("click");
+        await popup.els["username-form"].dispatch("submit");
+    }
+    await Promise.all(b.jobs);
+    await tick();
+    return openResults(b);
+}
+const users = (...ns) => ns.map((n) => ({ pk: "id-" + n.split(":")[0], username: n.split(":").pop(), full_name: n.toUpperCase(), is_verified: n.startsWith("v") }));
+const lists = (state) => async (url) => {
+    const p = new URL(url).pathname;
+    if (p === "/api/v1/users/1/info/") return ok({ user: { username: "emir", follower_count: state.followers.length, following_count: state.following.length } });
+    if (p.endsWith("/followers/")) return ok({ users: users(...state.followers) });
+    if (p.endsWith("/following/")) return ok({ users: users(...state.following) });
+    return { ok: false, status: 404, json: async () => ({}) };
+};
+
+test("history: first check saves a baseline; second shows who followed and unfollowed", async () => {
+    const state = { followers: ["a", "b", "c"], following: ["a", "x"] };
+    const b = makeBrowser({ fetchImpl: lists(state) });
+    let results = await runCheck(b);
+    assert.match(results.els.historyNote.textContent, /First check saved/);
+    assert.strictEqual(results.els.changesBox.hidden, true);
+    assert.match(results.els.chartHint.textContent, /second check/);
+
+    state.followers = ["a", "c", "d"];
+    state.following = ["a", "x", "y"];
+    results = await runCheck(b);
+    assert.strictEqual(results.els.changesBox.hidden, false);
+    assert.strictEqual(results.els.historyNote.hidden, true);
+    assert.strictEqual(results.els["newFollowers-count"].textContent, "+1");
+    assert.strictEqual(results.els["lostFollowers-count"].textContent, "−1");
+    assert.match(results.els.changesNote.textContent, /you followed 1/);
+    // opens straight onto "Unfollowed you"
+    assert.ok(results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "lostFollowers").classList.contains("active"));
+    assert.deepStrictEqual(rows(results, "lostFollowers"), ["b"]);
+    assert.strictEqual(results.els.listTitle.textContent, "Unfollowed you");
+    assert.strictEqual(results.els.showing.textContent, "1 account");
+    await results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "newFollowers").dispatch("click");
+    assert.deepStrictEqual(rows(results, "newFollowers"), ["d"]);
+    // chart drawn with two points per line
+    assert.match(results.els.chart._html, /<svg/);
+    assert.strictEqual((results.els.chart._html.match(/<circle/g) || []).length, 4);
+    assert.strictEqual(results.els.chartHint.hidden, true);
+});
+
+test("history: hiding verified accounts never looks like unfollows", async () => {
+    const state = { followers: ["a", "vip"], following: ["vstar", "a"] };
+    const b = makeBrowser({ fetchImpl: lists(state) });
+    await runCheck(b, { hideVerified: false });
+    const results = await runCheck(b, { hideVerified: true });
+    assert.strictEqual(results.els["lostFollowers-count"].textContent, "0");
+    assert.strictEqual(results.els.changesNote.hidden, true); // no "you unfollowed" either
+});
+
+test("history: renamed follower is not reported", async () => {
+    const state = { followers: ["1:old_name", "2:b"], following: [] };
+    const b = makeBrowser({ fetchImpl: lists(state) });
+    await runCheck(b);
+    state.followers = ["1:new_name", "2:b"];
+    const results = await runCheck(b);
+    assert.strictEqual(results.els["newFollowers-count"].textContent, "+0");
+    assert.strictEqual(results.els["lostFollowers-count"].textContent, "0");
+});
+
+test("history: an incomplete check isn't compared or saved", async () => {
+    const state = { followers: ["a", "b"], following: [] };
+    const b = makeBrowser({ fetchImpl: lists(state) });
+    await runCheck(b);
+    const saved = b.storage.store.history;
+    // Instagram now repeats one account and hides another, and never settles
+    b.fetch = async (url) => {
+        const p = new URL(url).pathname;
+        if (p === "/api/v1/users/1/info/") return ok({ user: { username: "emir", follower_count: 3, following_count: 0 } });
+        if (p.endsWith("/followers/")) return ok({ users: users("a", "a") });
+        return ok({ users: [] });
+    };
+    const results = await runCheck(b);
+    assert.match(results.els.historyNote.textContent, /wasn't compared/);
+    assert.strictEqual(results.els.changesBox.hidden, true);
+    assert.strictEqual(b.storage.store.history, saved);
+});
+
+test("history: checking someone else's account doesn't touch your history", async () => {
+    const b = makeBrowser({ fetchImpl: lists({ followers: ["a"], following: [] }) });
+    await runCheck(b);
+    const saved = b.storage.store.history;
+    const inner = b.fetch;
+    b.fetch = async (url) => {
+        const p = new URL(url).pathname;
+        if (p === "/api/v1/users/web_profile_info/") return ok({ data: { user: { id: "999", edge_followed_by: { count: 0 }, edge_follow: { count: 0 } } } });
+        if (p.includes("/friendships/999/")) return ok({ users: [] });
+        return inner(url);
+    };
+    const results = await runCheck(b, { username: "friend" });
+    assert.strictEqual(b.storage.store.history, saved);
+    assert.strictEqual(results.els.changesBox.hidden, true);
+    assert.strictEqual(results.els.historyNote.hidden, true);
+});
+
+test("history: survives starting a new check, and Clear history removes it", async () => {
+    const b = makeBrowser({ fetchImpl: lists({ followers: ["a"], following: [] }) });
+    await runCheck(b);
+    const results = await runCheck(b); // the new check's clean-up must not wipe history
+    assert.strictEqual(results.els.changesBox.hidden, false);
+    const g = global.confirm; global.confirm = () => true;
+    await results.els.clearHistoryBtn.dispatch("click");
+    global.confirm = g;
+    assert.strictEqual(b.storage.store.history, undefined);
+    assert.match(results.els.historyNote.textContent, /History cleared/);
 });

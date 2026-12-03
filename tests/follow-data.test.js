@@ -43,7 +43,7 @@ test("own account: 1 lookup request, all four lists across pages", async () => {
     const r = await fetchFollowData("emir", false, FAST);
     assert.deepStrictEqual(names(r.dontFollowMeBack), ["x", "y"]);
     assert.deepStrictEqual(names(r.iDontFollowBack), ["a", "d", "e"]);
-    assert.deepStrictEqual(r.followers[0], { username: "a", full_name: "A" });
+    assert.deepStrictEqual(r.followers[0], { id: "a", username: "a", full_name: "A" });
     assert.deepStrictEqual(r.warnings, []);
     assert.strictEqual(calls.length, 6); // 1 info + 3 follower pages + 2 following pages
     for (const c of calls) {

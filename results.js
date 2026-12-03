@@ -6,8 +6,11 @@ const LISTS = {
     iDontFollowBack: { label: "You don't follow back", empty: ["You follow back everyone who follows you.", ""] },
     followers: { label: "Followers", empty: ["No followers found.", ""] },
     followings: { label: "Following", empty: ["You're not following anyone.", ""] },
+    newFollowers: { label: "New followers", empty: ["No new followers since your last check.", ""] },
+    lostFollowers: { label: "Unfollowed you", empty: ["Nobody unfollowed you since your last check.", "Nice."] },
 };
-const KEYS = ["status", "progressState", "error", "warnings", "stats", "meta",
+const MAIN_LISTS = ["dontFollowMeBack", "iDontFollowBack", "followers", "followings"];
+const KEYS = ["status", "progressState", "error", "warnings", "stats", "meta", "changes", "history",
     "followers", "followings", "dontFollowMeBack", "iDontFollowBack"];
 const fmt = (n) => Number(n).toLocaleString("en-GB");
 
@@ -114,7 +117,8 @@ document.addEventListener("DOMContentLoaded", () => {
             for (const item of items) ul.appendChild(makeRow(item));
         }
         if (key === current) {
-            $("showing").textContent = query ? fmt(items.length) + " of " + fmt(all.length) : fmt(all.length) + " accounts";
+            $("listTitle").textContent = LISTS[key].label;
+            $("showing").textContent = query ? fmt(items.length) + " of " + fmt(all.length) : fmt(all.length) + (all.length === 1 ? " account" : " accounts");
         }
     };
 
@@ -154,8 +158,10 @@ document.addEventListener("DOMContentLoaded", () => {
         if (d.status !== "done") return;
 
         data = {};
-        for (const key of Object.keys(LISTS)) data[key] = JSON.parse(d[key] || "[]");
-        for (const key of Object.keys(LISTS)) $(key + "-count").textContent = fmt(data[key].length);
+        for (const key of MAIN_LISTS) data[key] = JSON.parse(d[key] || "[]");
+        for (const key of MAIN_LISTS) $(key + "-count").textContent = fmt(data[key].length);
+        renderChanges(JSON.parse(d.changes || "null"));
+        renderChart(d.history);
 
         const meta = JSON.parse(d.meta || "null");
         if (meta) {
@@ -176,9 +182,84 @@ document.addEventListener("DOMContentLoaded", () => {
         selectTab(current);
     };
 
-    chrome.storage.local.get(KEYS, render);
-    chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === "local" && (changes.status || changes.progressState)) chrome.storage.local.get(KEYS, render);
+
+    // ---------- since your last check ----------
+    const ago = (t) => {
+        const mins = Math.round((Date.now() - t) / 60000);
+        if (mins < 60) return mins <= 1 ? "a minute ago" : mins + " minutes ago";
+        const hrs = Math.round(mins / 60);
+        if (hrs < 24) return hrs === 1 ? "an hour ago" : hrs + " hours ago";
+        const days = Math.round(hrs / 24);
+        return days === 1 ? "yesterday" : days + " days ago";
+    };
+    const renderChanges = (ch) => {
+        data.newFollowers = [];
+        data.lostFollowers = [];
+        if (!ch) return;
+        if (ch.skipped === "incomplete") {
+            show("historyNote", "Instagram didn't return your full lists this time, so this check wasn't compared with the last one (that would show people who didn't really unfollow). Run it again later.");
+            return;
+        }
+        if (ch.skipped) return; // someone else's account: history is only kept for yours
+        if (ch.baseline) {
+            show("historyNote", "First check saved. Next time, you'll see exactly who followed and unfollowed you since now.");
+            return;
+        }
+        data.newFollowers = ch.newFollowers || [];
+        data.lostFollowers = ch.lostFollowers || [];
+        $("newFollowers-count").textContent = "+" + fmt(data.newFollowers.length);
+        $("lostFollowers-count").textContent = (data.lostFollowers.length ? "\u2212" : "") + fmt(data.lostFollowers.length);
+        const since = new Date(ch.since);
+        $("changesSince").textContent = since.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) + " (" + ago(ch.since) + ")";
+        const yours = [];
+        if ((ch.youFollowed || []).length) yours.push("you followed " + fmt(ch.youFollowed.length));
+        if ((ch.youUnfollowed || []).length) yours.push("you unfollowed " + fmt(ch.youUnfollowed.length));
+        show("changesNote", yours.length ? "Also since then: " + yours.join(", ") + "." : "");
+        $("changesBox").hidden = false;
+        // land on the most interesting list
+        if (data.lostFollowers.length) current = "lostFollowers";
+        else if (data.newFollowers.length) current = "newFollowers";
+    };
+
+    // ---------- chart ----------
+    const renderChart = (h) => {
+        const pts = (h && h.points) || [];
+        const box = $("chart");
+        if (pts.length < 2) {
+            box.innerHTML = "";
+            show("chartHint", "Your chart starts after your second check. Run a check every few days to see the trend.");
+            return;
+        }
+        show("chartHint", "");
+        const W = 820, H = 220, L = 48, R = 16, T = 12, B = 28;
+        const vals = pts.flatMap((p) => [p.followers, p.following]);
+        let lo = Math.min(...vals), hi = Math.max(...vals);
+        const pad = Math.max(5, Math.round((hi - lo) * 0.15));
+        lo = Math.max(0, lo - pad); hi = hi + pad;
+        const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+        const X = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
+        const Y = (v) => T + (1 - (v - lo) / Math.max(1, hi - lo)) * (H - T - B);
+        const line = (k) => pts.map((p, i) => (i ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p[k]).toFixed(1)).join(" ");
+        const dots = (k) => pts.map((p) => '<circle class="d-' + k + '" cx="' + X(p.t).toFixed(1) + '" cy="' + Y(p[k]).toFixed(1) + '" r="3"><title>' +
+            new Date(p.t).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + ": " + fmt(p[k]) + " " + k + "</title></circle>").join("");
+        const ticks = [lo, Math.round((lo + hi) / 2), hi];
+        const day = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+        box.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Followers and following over time">' +
+            ticks.map((v) => '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v) + '" y2="' + Y(v) + '"/>' +
+                '<text class="axis" x="' + (L - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + fmt(v) + "</text>").join("") +
+            '<text class="axis" x="' + L + '" y="' + (H - 8) + '">' + day(t0) + "</text>" +
+            '<text class="axis" x="' + (W - R) + '" y="' + (H - 8) + '" text-anchor="end">' + day(t1) + "</text>" +
+            '<path class="l-followers" d="' + line("followers") + '" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>' +
+            '<path class="l-following" d="' + line("following") + '" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>' +
+            dots("followers") + dots("following") + "</svg>";
+    };
+
+    $("clearHistoryBtn").addEventListener("click", async () => {
+        if (typeof confirm === "function" && !confirm("Clear your follower history? Your next check will start a new history.")) return;
+        await chrome.storage.local.remove(["history"]);
+        $("changesBox").hidden = true;
+        show("historyNote", "History cleared. Your next check starts a new one.");
+        renderChart(null);
     });
 
     // ---------- copy ----------
@@ -190,6 +271,11 @@ document.addEventListener("DOMContentLoaded", () => {
     $("copyBtn").addEventListener("click", () => copy(filtered(current).map((x) => "@" + x.username).join("\n")));
     $("copyAllBtn").addEventListener("click", () => {
         if (!data) return;
-        copy(Object.keys(LISTS).map((k) => LISTS[k].label + " (" + data[k].length + "):\n" + data[k].map((x) => "@" + x.username).join("\n")).join("\n\n"));
+        copy(Object.keys(LISTS).filter((k) => data[k] && (MAIN_LISTS.includes(k) || !$("changesBox").hidden)).map((k) => LISTS[k].label + " (" + data[k].length + "):\n" + data[k].map((x) => "@" + x.username).join("\n")).join("\n\n"));
+    });
+    // ---------- start (last, so every helper above is defined) ----------
+    chrome.storage.local.get(KEYS, render);
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === "local" && (changes.status || changes.progressState)) chrome.storage.local.get(KEYS, render);
     });
 });
