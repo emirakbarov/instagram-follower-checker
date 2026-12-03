@@ -110,12 +110,13 @@
 </head>
 <body>
   <h1>Instagram Results</h1>
+  <div id="errorBox" style="display:none; margin: 0 auto 1rem; max-width: 600px; padding: 0.75rem 1rem; border-radius: 8px; background: #fee2e2; color: #991b1b;"></div>
   <div class="toggle-container">
     <div class="tabs">
-      <button class="tab-button active" data-tab="followers">Followers</button>
-      <button class="tab-button" data-tab="followings">Followings</button>
-      <button class="tab-button" data-tab="dontFollowMeBack">Don't Follow Me Back</button>
-      <button class="tab-button" data-tab="iDontFollowBack">I Don't Follow Back</button>
+      <button class="tab-button active" data-tab="followers">Followers <span id="followers-count"></span></button>
+      <button class="tab-button" data-tab="followings">Followings <span id="followings-count"></span></button>
+      <button class="tab-button" data-tab="dontFollowMeBack">Don't Follow Me Back <span id="dontFollowMeBack-count"></span></button>
+      <button class="tab-button" data-tab="iDontFollowBack">I Don't Follow Back <span id="iDontFollowBack-count"></span></button>
     </div>
     <label class="dark-mode-toggle">
       🌙 Dark Mode

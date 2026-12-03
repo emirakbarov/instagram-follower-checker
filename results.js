@@ -1,5 +1,11 @@
 document.addEventListener("DOMContentLoaded", () => {
-  chrome.storage.local.get(["followers", "followings", "dontFollowMeBack", "iDontFollowBack"], (data) => {
+  chrome.storage.local.get(["followers", "followings", "dontFollowMeBack", "iDontFollowBack", "error"], (data) => {
+    if (data.error) {
+      const box = document.getElementById("errorBox");
+      box.textContent = "⚠ " + data.error;
+      box.style.display = "block";
+    }
+
     const followers = JSON.parse(data.followers || "[]");
     const followings = JSON.parse(data.followings || "[]");
     const dontFollowMeBack = JSON.parse(data.dontFollowMeBack || "[]");
@@ -35,9 +41,16 @@ document.addEventListener("DOMContentLoaded", () => {
     renderList("followings-list", followings);
     renderList("dontFollowMeBack-list", dontFollowMeBack);
     renderList("iDontFollowBack-list", iDontFollowBack);
-  });
 
-  chrome.storage.local.clear();
+    const setCount = (id, items) => { document.getElementById(id).textContent = `(${items.length})`; };
+    setCount("followers-count", followers);
+    setCount("followings-count", followings);
+    setCount("dontFollowMeBack-count", dontFollowMeBack);
+    setCount("iDontFollowBack-count", iDontFollowBack);
+
+    // clear only after reading, so nothing lingers in storage
+    chrome.storage.local.clear();
+  });
 
   // Tab switching
   const tabButtons = document.querySelectorAll(".tab-button");

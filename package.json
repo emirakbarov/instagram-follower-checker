@@ -1,0 +1,7 @@
+{
+  "name": "instagram-follower-checker",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}
