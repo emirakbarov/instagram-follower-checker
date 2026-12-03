@@ -1,18 +1,13 @@
 document.addEventListener("DOMContentLoaded", () => {
-  chrome.storage.local.get(["followers", "followings", "dontFollowMeBack", "iDontFollowBack", "error"], (data) => {
-    if (data.error) {
-      const box = document.getElementById("errorBox");
-      box.textContent = "⚠ " + data.error;
-      box.style.display = "block";
-    }
+  const KEYS = ["status", "progress", "error", "warnings", "followers", "followings", "dontFollowMeBack", "iDontFollowBack"];
+  const show = (id, text) => {
+    const el = document.getElementById(id);
+    el.textContent = text || "";
+    el.style.display = text ? "block" : "none";
+  };
 
-    const followers = JSON.parse(data.followers || "[]");
-    const followings = JSON.parse(data.followings || "[]");
-    const dontFollowMeBack = JSON.parse(data.dontFollowMeBack || "[]");
-    const iDontFollowBack = JSON.parse(data.iDontFollowBack || "[]");
-
-    const renderList = (listId, items) => {
-  const ul = document.getElementById(listId);
+  const renderList = (listId, items) => {
+    const ul = document.getElementById(listId);
     ul.innerHTML = "";
     items.forEach(item => {
       const li = document.createElement("li");
@@ -37,19 +32,41 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   };
 
-    renderList("followers-list", followers);
-    renderList("followings-list", followings);
-    renderList("dontFollowMeBack-list", dontFollowMeBack);
-    renderList("iDontFollowBack-list", iDontFollowBack);
+  let finished = false;
+  const render = (data) => {
+    if (finished) return;
+    if (data.status === "running") {
+      show("progressBox", "⏳ " + (data.progress || "Working...") + " Keep the Instagram tab open.");
+      return;
+    }
+    finished = true;
+    show("progressBox", "");
+    if (!data.status) {
+      show("errorBox", "No results yet. Open instagram.com, click the extension and press Check.");
+      return;
+    }
+    if (data.error) show("errorBox", "⚠ " + data.error);
+    const warnings = JSON.parse(data.warnings || "[]");
+    if (warnings.length) show("warnBox", "⚠ " + warnings.join("\n"));
 
-    const setCount = (id, items) => { document.getElementById(id).textContent = `(${items.length})`; };
-    setCount("followers-count", followers);
-    setCount("followings-count", followings);
-    setCount("dontFollowMeBack-count", dontFollowMeBack);
-    setCount("iDontFollowBack-count", iDontFollowBack);
-
+    const lists = {
+      followers: JSON.parse(data.followers || "[]"),
+      followings: JSON.parse(data.followings || "[]"),
+      dontFollowMeBack: JSON.parse(data.dontFollowMeBack || "[]"),
+      iDontFollowBack: JSON.parse(data.iDontFollowBack || "[]"),
+    };
+    for (const [key, items] of Object.entries(lists)) {
+      renderList(key + "-list", items);
+      document.getElementById(key + "-count").textContent = `(${items.length})`;
+    }
     // clear only after reading, so nothing lingers in storage
     chrome.storage.local.clear();
+  };
+
+  chrome.storage.local.get(KEYS, render);
+  // live updates while the job runs in the Instagram tab
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && (changes.status || changes.progress)) chrome.storage.local.get(KEYS, render);
   });
 
   // Tab switching

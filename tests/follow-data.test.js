@@ -1,146 +1,143 @@
-// Run with: node --test tests/
-// Simulates Instagram's web API so the fetch + pagination + diff logic can be tested offline.
+// Run with: npm test
+// Simulates Instagram's web API so lookup, pagination, rate limits and diffs can be tested offline.
 const test = require("node:test");
 const assert = require("node:assert");
 const { fetchFollowData } = require("../follow-data.js");
 
-const FAST = { pageDelayMs: 0, pageSize: 2 };
+const ME = "123";
+const COOKIE = "csrftoken=x; ds_user_id=" + ME + "; other=1";
+const FAST = { pageDelayMs: 0, pageSize: 2, rateLimitWaitsMs: [0, 0], cookie: COOKIE };
+const u = (username, is_verified = false) => ({ pk: username, username, full_name: username.toUpperCase(), is_verified });
 
-function mockInstagram({ followers, following, userId = "123", failures = {} }) {
+function mockInstagram({ followers = [], following = [], me = "emir", counts, profiles = {}, fail = {}, order }) {
     const calls = [];
+    const c = counts || { followers: followers.length, following: following.length };
     global.fetch = async (url, init) => {
         calls.push({ url, init });
-        const u = new URL(url);
-        const fail = failures[u.pathname];
-        if (fail && fail.remaining > 0) {
-            fail.remaining--;
-            return { ok: false, status: fail.status, json: async () => ({}) };
+        const p = new URL(url);
+        const f = fail[p.pathname];
+        if (f && f.times > 0) { f.times--; return { ok: false, status: f.status, json: async () => ({}) }; }
+        const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+        if (p.pathname === "/api/v1/users/" + ME + "/info/") return ok({ user: { username: me, follower_count: c.followers, following_count: c.following } });
+        if (p.pathname === "/api/v1/users/web_profile_info/") {
+            const prof = profiles[p.searchParams.get("username")];
+            return prof ? ok({ data: { user: prof } }) : { ok: false, status: 404, json: async () => ({}) };
         }
-        if (u.pathname === "/api/v1/users/web_profile_info/") {
-            if (u.searchParams.get("username") !== "emir") return { ok: false, status: 404, json: async () => ({}) };
-            return { ok: true, status: 200, json: async () => ({ data: { user: { id: userId, username: "emir" } } }) };
-        }
-        const m = u.pathname.match(/^\/api\/v1\/friendships\/(\d+)\/(followers|following)\/$/);
+        const m = p.pathname.match(/^\/api\/v1\/friendships\/(\d+)\/(followers|following)\/$/);
         if (m) {
-            assert.strictEqual(m[1], userId);
             const list = m[2] === "followers" ? followers : following;
-            const count = Number(u.searchParams.get("count"));
-            const start = Number(u.searchParams.get("max_id") || 0);
-            const page = list.slice(start, start + count);
-            const next = start + count < list.length ? String(start + count) : undefined;
-            return { ok: true, status: 200, json: async () => ({ users: page, next_max_id: next }) };
+            const count = Number(p.searchParams.get("count"));
+            const start = Number(p.searchParams.get("max_id") || 0);
+            const src = order ? order(m[2], start, list) : list;
+            const page = src.slice(start, start + count);
+            return ok({ users: page, next_max_id: start + count < list.length ? String(start + count) : undefined });
         }
         return { ok: false, status: 404, json: async () => ({}) };
     };
     return calls;
 }
+const names = (xs) => xs.map((x) => x.username);
 
-const u = (username, is_verified = false) => ({ pk: username, username, full_name: username.toUpperCase(), is_verified });
-
-test("computes all four lists across multiple pages", async () => {
-    const calls = mockInstagram({
-        followers: [u("a"), u("b"), u("c"), u("d"), u("e")],
-        following: [u("b"), u("c"), u("x"), u("y")],
-    });
+test("own account: 1 lookup request, all four lists across pages", async () => {
+    const calls = mockInstagram({ followers: [u("a"), u("b"), u("c"), u("d"), u("e")], following: [u("b"), u("c"), u("x"), u("y")] });
     const r = await fetchFollowData("emir", false, FAST);
-    assert.deepStrictEqual(r.followers.map((x) => x.username), ["a", "b", "c", "d", "e"]);
-    assert.deepStrictEqual(r.followings.map((x) => x.username), ["b", "c", "x", "y"]);
-    assert.deepStrictEqual(r.dontFollowMeBack.map((x) => x.username), ["x", "y"]);
-    assert.deepStrictEqual(r.iDontFollowBack.map((x) => x.username), ["a", "d", "e"]);
+    assert.deepStrictEqual(names(r.dontFollowMeBack), ["x", "y"]);
+    assert.deepStrictEqual(names(r.iDontFollowBack), ["a", "d", "e"]);
     assert.deepStrictEqual(r.followers[0], { username: "a", full_name: "A" });
-    // every request sends cookies and the web app id header
+    assert.deepStrictEqual(r.warnings, []);
+    assert.strictEqual(calls.length, 6); // 1 info + 3 follower pages + 2 following pages
     for (const c of calls) {
         assert.strictEqual(c.init.credentials, "include");
         assert.strictEqual(c.init.headers["X-IG-App-ID"], "936619743392459");
     }
-    // 1 profile call + 1 info call + 3 follower pages + 2 following pages
-    assert.strictEqual(calls.length, 7);
 });
 
 test("normalises '@Emir ' input", async () => {
-    mockInstagram({ followers: [], following: [] });
+    mockInstagram({});
     const r = await fetchFollowData("  @Emir ", false, FAST);
-    assert.strictEqual(r.followers.length, 0);
+    assert.deepStrictEqual(r.warnings, []);
 });
 
-test("filters verified accounts when asked", async () => {
-    mockInstagram({ followers: [u("a"), u("celeb", true)], following: [u("celeb", true), u("z")] });
-    const r = await fetchFollowData("emir", true, FAST);
-    assert.deepStrictEqual(r.followers.map((x) => x.username), ["a"]);
-    assert.deepStrictEqual(r.dontFollowMeBack.map((x) => x.username), ["z"]);
-});
-
-test("retries on 429 then succeeds", async () => {
+test("another account: uses profile info and its totals", async () => {
     const calls = mockInstagram({
-        followers: [u("a")], following: [u("a")],
-        failures: { "/api/v1/friendships/123/followers/": { status: 429, remaining: 2 } },
+        followers: [u("a")], following: [u("a"), u("z")],
+        profiles: { friend: { id: "999", edge_followed_by: { count: 1 }, edge_follow: { count: 2 } } },
     });
-    const r = await fetchFollowData("emir", false, FAST);
-    assert.strictEqual(r.followers.length, 1);
-    assert.strictEqual(calls.length, 6);
+    const r = await fetchFollowData("friend", false, FAST);
+    assert.deepStrictEqual(names(r.dontFollowMeBack), ["z"]);
+    assert.ok(calls.some((c) => c.url.includes("/friendships/999/")));
 });
 
-test("gives a clear error when not logged in", async () => {
-    mockInstagram({ followers: [], following: [], failures: { "/api/v1/users/web_profile_info/": { status: 401, remaining: 1 } } });
-    await assert.rejects(fetchFollowData("emir", false, FAST), /logged in/);
+test("unknown username gives a clear error", async () => {
+    mockInstagram({});
+    await assert.rejects(fetchFollowData("nobody", false, FAST), /Couldn't find @nobody/);
 });
 
-test("gives a clear error for an unknown user", async () => {
-    mockInstagram({ followers: [], following: [] });
-    await assert.rejects(fetchFollowData("nobody", false, FAST), /Couldn't find user "nobody".*web_profile_info/);
+test("not logged in (no ds_user_id cookie) fails fast with no requests", async () => {
+    const calls = mockInstagram({});
+    await assert.rejects(fetchFollowData("emir", false, { ...FAST, cookie: "csrftoken=x" }), /logged in/);
+    assert.strictEqual(calls.length, 0);
 });
 
-test("falls back to the ds_user_id cookie when profile lookup 404s", async () => {
+test("rate-limited lookup: no retry hammering, falls back to logged-in account", async () => {
     const calls = mockInstagram({
         followers: [u("a")], following: [],
-        failures: { "/api/v1/users/web_profile_info/": { status: 404, remaining: 1 } },
+        fail: { ["/api/v1/users/" + ME + "/info/"]: { status: 429, times: 99 }, "/api/v1/users/web_profile_info/": { status: 404, times: 99 } },
     });
-    const realFetch = global.fetch;
-    global.fetch = async (url, init) => {
-        if (new URL(url).pathname === "/api/v1/users/123/info/") return { ok: true, status: 200, json: async () => ({ user: { username: "emir" } }) };
-        return realFetch(url, init);
-    };
-    global.document = { cookie: "csrftoken=x; ds_user_id=123; other=1" };
-    try {
-        const r = await fetchFollowData("emir", false, FAST);
-        assert.deepStrictEqual(r.iDontFollowBack.map((x) => x.username), ["a"]);
-    } finally { delete global.document; }
-});
-
-test("rejects empty input", async () => {
-    await assert.rejects(fetchFollowData("  ", false, FAST), /enter a username/);
-});
-
-test("warns when a list comes back shorter than the profile total", async () => {
-    mockInstagram({ followers: [u("a"), u("b")], following: [u("a")] });
-    const realFetch = global.fetch;
-    global.fetch = async (url, init) => {
-        if (new URL(url).pathname === "/api/v1/users/123/info/") return { ok: true, status: 200, json: async () => ({ user: { username: "emir", follower_count: 2, following_count: 5 } }) };
-        return realFetch(url, init);
-    };
     const r = await fetchFollowData("emir", false, FAST);
-    assert.strictEqual(r.warnings.length, 1);
-    assert.match(r.warnings[0], /Following: got 1 unique of 5/);
+    assert.deepStrictEqual(names(r.iDontFollowBack), ["a"]);
+    assert.match(r.warnings[0], /logged in as/);
+    const lookups = calls.filter((c) => !c.url.includes("/friendships/"));
+    assert.strictEqual(lookups.length, 2); // one try each, no retries
 });
 
-test("recovers when page order shifts between requests (duplicates + skips)", async () => {
+test("rate limit on a list page: waits it out, reports progress, continues", async () => {
+    const msgs = [];
+    mockInstagram({ followers: [u("a"), u("b"), u("c")], following: [u("a")], fail: { ["/api/v1/friendships/" + ME + "/followers/"]: { status: 429, times: 2 } } });
+    const r = await fetchFollowData("emir", false, { ...FAST, onProgress: (m) => msgs.push(m) });
+    assert.strictEqual(r.followers.length, 3);
+    assert.ok(msgs.some((m) => /slow down/.test(m)));
+    assert.ok(msgs.some((m) => /Fetching Followers\.\.\. 3 \/ 3/.test(m)));
+});
+
+test("persistent rate limit on lists gives a 'wait 15 minutes' error", async () => {
+    mockInstagram({ followers: [u("a")], fail: { ["/api/v1/friendships/" + ME + "/followers/"]: { status: 429, times: 99 } } });
+    await assert.rejects(fetchFollowData("emir", false, FAST), /15 minutes/);
+});
+
+test("logged-out HTML response gives a clear error", async () => {
+    global.fetch = async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token <"); } });
+    await assert.rejects(fetchFollowData("emir", false, FAST), /logged out/);
+});
+
+test("filters verified accounts, but completeness counts them", async () => {
+    mockInstagram({ followers: [u("a"), u("celeb", true)], following: [u("celeb", true), u("z")] });
+    const r = await fetchFollowData("emir", true, FAST);
+    assert.deepStrictEqual(names(r.followers), ["a"]);
+    assert.deepStrictEqual(names(r.dontFollowMeBack), ["z"]);
+    assert.deepStrictEqual(r.warnings, []);
+});
+
+test("order shifting between pages (dupes + skips, right total) is repaired by re-walking", async () => {
     const all = ["a", "b", "c", "d", "e", "f"].map((n) => u(n));
     let walk = 0;
-    global.fetch = async (url) => {
-        const p = new URL(url);
-        if (p.pathname === "/api/v1/users/web_profile_info/") return { ok: true, status: 200, json: async () => ({ data: { user: { id: "123" } } }) };
-        if (p.pathname === "/api/v1/users/123/info/") return { ok: true, status: 200, json: async () => ({ user: { follower_count: 0, following_count: 6 } }) };
-        if (p.pathname.endsWith("/followers/")) return { ok: true, status: 200, json: async () => ({ users: [] }) };
-        const start = Number(p.searchParams.get("max_id") || 0);
-        if (start === 0) walk++;
-        // first walk: order shifts after page 1, so "b" repeats and "e" is never served
-        const order = walk === 1 && start > 0 ? ["b", "a", "c", "b", "d", "f"] : ["a", "b", "c", "d", "e", "f"];
-        const page = order.slice(start, start + 2).map((n) => all.find((x) => x.username === n));
-        const next = start + 2 < 6 ? String(start + 2) : undefined;
-        return { ok: true, status: 200, json: async () => ({ users: page, next_max_id: next }) };
-    };
+    mockInstagram({
+        followers: [], following: all,
+        order: (kind, start, list) => {
+            if (kind !== "following") return list;
+            if (start === 0) walk++;
+            return walk === 1 && start > 0 ? ["b", "a", "c", "b", "d", "f"].map((n) => all.find((x) => x.username === n)) : list;
+        },
+    });
     const r = await fetchFollowData("emir", false, FAST);
     assert.strictEqual(r.followings.length, 6);
-    assert.ok(r.followings.some((x) => x.username === "e"));
-    assert.strictEqual(r.warnings.length, 0);
+    assert.ok(names(r.followings).includes("e"));
+    assert.deepStrictEqual(r.warnings, []);
+    assert.strictEqual(walk, 2);
+});
+
+test("a list that never completes stops once a pass finds nobody new, and warns", async () => {
+    mockInstagram({ followers: [], following: [u("a")], counts: { followers: 0, following: 5 } });
+    const r = await fetchFollowData("emir", false, FAST);
+    assert.match(r.warnings[0], /Following: found 1 of 5/);
 });
