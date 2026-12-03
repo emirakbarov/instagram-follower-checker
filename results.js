@@ -53,10 +53,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const stats = JSON.parse(data.stats || "null");
     if (stats) {
       const l = stats.lists || {};
-      const passes = (k) => (l[k] && l[k].passes > 1 ? `, ${l[k].passes} passes` : "");
-      show("statsLine", `Took ${stats.seconds}s · ${stats.requests} requests` +
-        (l.followers ? ` · followers ${l.followers.pages} pages${passes("followers")}` : "") +
-        (l.following ? ` · following ${l.following.pages} pages${passes("following")}` : ""));
+      const part = (k, name) => {
+        const x = l[k];
+        if (!x) return "";
+        return ` · ${name} ${x.pages} pages (~${x.perPage}/page${x.sorted ? ", sorted" : ""}${x.passes > 1 ? `, ${x.passes} passes` : ""})`;
+      };
+      show("statsLine", `Took ${stats.seconds}s · ${stats.requests} requests` + part("followers", "followers") + part("following", "following"));
     }
 
     const lists = {

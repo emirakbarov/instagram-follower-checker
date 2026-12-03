@@ -173,14 +173,28 @@ test("followers and following are fetched at the same time, with a counter line 
     assert.strictEqual(msgs.at(-1), "Followers: 4 / 4 ✓ done\nFollowing: 4 / 4 ✓ done");
 });
 
-test("own following list is requested in date-followed order with big pages; followers isn't sorted", async () => {
+test("own lists are requested in date-followed order with big pages", async () => {
     const calls = mockInstagram({ followers: [u("a")], following: [u("a")] });
     await fetchFollowData("emir", false, { ...FAST, pageSize: 200 });
     const fg = calls.find((c) => c.url.includes("/following/")).url;
     const fr = calls.find((c) => c.url.includes("/followers/")).url;
     assert.match(fg, /count=200/);
     assert.match(fg, /order=date_followed_latest/);
-    assert.doesNotMatch(fr, /order=/);
+    assert.match(fr, /order=date_followed_latest/); // tried on followers too (own account)
+});
+
+test("if Instagram refuses the sort on a list (400), it drops it and keeps big pages", async () => {
+    const calls = mockInstagram({ followers: [u("a"), u("b")], following: [u("a")] });
+    const inner = global.fetch;
+    global.fetch = async (url, init) => {
+        if (url.includes("/followers/") && url.includes("order=")) { calls.push({ url, init }); return { ok: false, status: 400, json: async () => ({}) }; }
+        return inner(url, init);
+    };
+    const r = await fetchFollowData("emir", false, { ...FAST, pageSize: 200 });
+    assert.strictEqual(r.followers.length, 2);
+    assert.strictEqual(r.stats.lists.followers.sorted, false);
+    assert.strictEqual(r.stats.lists.followers.pageSize, 200);
+    assert.strictEqual(r.stats.lists.following.sorted, true);
 });
 
 test("someone else's following list is not sorted (Instagram only allows it on your own)", async () => {

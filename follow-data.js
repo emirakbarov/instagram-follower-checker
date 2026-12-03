@@ -127,13 +127,16 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     const fetchList = async (kind, label, want) => {
         const byName = new Map();
         let size = opts.pageSize;
-        const sorted = kind === "following" && ownAccount;
+        // Following: date order is a known option on your own account. Followers: not
+        // documented, so it's tried and dropped automatically if Instagram refuses it.
+        let sorted = ownAccount;
         const pageUrl = (maxId) =>
             "https://www.instagram.com/api/v1/friendships/" + userId + "/" + kind + "/?count=" + size +
             (sorted ? "&order=date_followed_latest" : "") +
             (maxId ? "&max_id=" + encodeURIComponent(maxId) : "");
         let pages = 0, passes = 0;
         const dupesByPass = [];
+        let firstPassPages = 0, firstPassCount = 0;
         while (passes < opts.maxPasses) {
             passes++;
             const before = byName.size;
@@ -141,11 +144,15 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
             do {
                 let json;
                 try {
-                    try { json = await getJson(pageUrl(maxId), opts.rateLimitWaitsMs); }
-                    catch (e) {
-                        if (e.status !== 400 || size === opts.fallbackPageSize) throw e;
-                        size = opts.fallbackPageSize; // big pages refused: retry this page smaller
-                        json = await getJson(pageUrl(maxId), opts.rateLimitWaitsMs);
+                    // on HTTP 400, drop the optional extras one at a time and retry this page
+                    for (;;) {
+                        try { json = await getJson(pageUrl(maxId), opts.rateLimitWaitsMs); break; }
+                        catch (e) {
+                            if (e.status !== 400) throw e;
+                            if (sorted) { sorted = false; continue; }
+                            if (size !== opts.fallbackPageSize) { size = opts.fallbackPageSize; continue; }
+                            throw e;
+                        }
                     }
                 } catch (e) {
                     if (e.status === 429) throw new Error("Instagram is rate-limiting you and didn't recover after a few minutes. Wait about 15 minutes, then try once.");
@@ -167,12 +174,13 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
             // (a shift that hides one account always shows another twice). The profile
             // total can't be the only test: it includes deactivated accounts that are
             // never listed, so it may never be reached.
+            if (passes === 1) { firstPassPages = pages; firstPassCount = byName.size; }
             const done = dupes === 0 || (typeof want === "number" && byName.size >= want);
             dupesByPass.push(dupes);
             if (done || byName.size === before) break; // complete, or a pass found nobody new
             await sleep(jitter(opts.pageDelayMs));
         }
-        stats.lists[kind] = { unique: byName.size, pages, passes, pageSize: size, sorted, dupesByPass };
+        stats.lists[kind] = { unique: byName.size, pages, passes, pageSize: size, sorted, dupesByPass, perPage: Math.round(firstPassCount / Math.max(firstPassPages, 1)) };
         listProgress(kind, label + ": " + byName.size + (typeof want === "number" ? " / " + want : "") + " ✓ done");
         // short of the total AND still seeing repeats = order kept shifting; worth a warning.
         // short with no repeats = deactivated/hidden accounts Instagram counts but never lists.
