@@ -97,7 +97,8 @@ test("rate limit on a list page: waits it out, reports progress, continues", asy
     const r = await fetchFollowData("emir", false, { ...FAST, onProgress: (m) => msgs.push(m) });
     assert.strictEqual(r.followers.length, 3);
     assert.ok(msgs.some((m) => /slow down/.test(m)));
-    assert.ok(msgs.some((m) => /Fetching Followers\.\.\. 3 \/ 3/.test(m)));
+    assert.ok(msgs.some((m) => /Followers: 3 \/ 3 ✓ done/.test(m)));
+    assert.ok(!/slow down/.test(msgs.at(-1))); // note cleared after recovering
 });
 
 test("persistent rate limit on lists gives a 'wait 15 minutes' error", async () => {
@@ -140,4 +141,21 @@ test("a list that never completes stops once a pass finds nobody new, and warns"
     mockInstagram({ followers: [], following: [u("a")], counts: { followers: 0, following: 5 } });
     const r = await fetchFollowData("emir", false, FAST);
     assert.match(r.warnings[0], /Following: found 1 of 5/);
+});
+
+test("followers and following are fetched at the same time, with a counter line each", async () => {
+    const msgs = [];
+    let inFlight = 0, overlap = false;
+    mockInstagram({ followers: [u("a"), u("b"), u("c"), u("d")], following: [u("a"), u("b"), u("c"), u("d")] });
+    const inner = global.fetch;
+    global.fetch = async (url, init) => {
+        const list = url.includes("/friendships/");
+        if (list) { inFlight++; if (inFlight > 1) overlap = true; }
+        await new Promise((r) => setTimeout(r, 5));
+        try { return await inner(url, init); } finally { if (list) inFlight--; }
+    };
+    await fetchFollowData("emir", false, { ...FAST, onProgress: (m) => msgs.push(m) });
+    assert.ok(overlap, "list requests should overlap");
+    assert.ok(msgs.some((m) => /^Followers: \d+ \/ 4\nFollowing: \d+ \/ 4$/.test(m)), msgs.join("\n---\n"));
+    assert.strictEqual(msgs.at(-1), "Followers: 4 / 4 ✓ done\nFollowing: 4 / 4 ✓ done");
 });

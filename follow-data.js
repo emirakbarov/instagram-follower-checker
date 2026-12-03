@@ -23,7 +23,14 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const jitter = (ms) => ms + Math.floor(Math.random() * ms * 0.5);
     const pathOf = (url) => { try { return new URL(url).pathname; } catch (e) { return url; } };
-    const progress = (msg) => { try { opts.onProgress(msg); } catch (e) { /* ignore */ } };
+    // Progress = an optional note line + one line per list (both lists run at once).
+    const lines = { note: "", followers: "", following: "" };
+    const emit = () => {
+        const text = [lines.note, lines.followers, lines.following].filter(Boolean).join("\n");
+        try { opts.onProgress(text); } catch (e) { /* ignore */ }
+    };
+    const progress = (msg) => { lines.note = msg; emit(); };
+    const listProgress = (kind, msg) => { lines[kind] = msg; emit(); };
 
     class HttpError extends Error {
         constructor(status, url) {
@@ -134,7 +141,8 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
                     if (byName.has(u.username)) dupes++;
                     else byName.set(u.username, u);
                 }
-                progress("Fetching " + label + "... " + byName.size + (typeof want === "number" ? " / " + want : "") + (passes > 1 ? " (pass " + passes + ")" : ""));
+                if (lines.note.startsWith("Instagram asked")) lines.note = ""; // recovered
+                listProgress(kind, label + ": " + byName.size + (typeof want === "number" ? " / " + want : "") + (passes > 1 ? " (pass " + passes + ")" : ""));
                 maxId = json.next_max_id || null;
                 if (maxId) await sleep(jitter(opts.pageDelayMs));
             } while (maxId && pages < 2000);
@@ -144,6 +152,7 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
             await sleep(jitter(opts.pageDelayMs));
         }
         stats.lists[kind] = { unique: byName.size, pages, passes };
+        listProgress(kind, label + ": " + byName.size + (typeof want === "number" ? " / " + want : "") + " ✓ done");
         if (typeof want === "number" && byName.size < want) {
             warnings.push(label + ": found " + byName.size + " of " + want + " accounts. Instagram didn't return the rest, so a few people may be in the wrong list.");
         }
@@ -155,8 +164,12 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
         return list;
     };
 
-    const followers = await fetchList("followers", "Followers", expected.followers);
-    const followings = await fetchList("following", "Following", expected.following);
+    // both lists at the same time: roughly halves the run time
+    lines.note = "";
+    const [followers, followings] = await Promise.all([
+        fetchList("followers", "Followers", expected.followers),
+        fetchList("following", "Following", expected.following),
+    ]);
 
     // ---- 3. set differences, O(n + m) ----
     const followerSet = new Set(followers.map((u) => u.username));

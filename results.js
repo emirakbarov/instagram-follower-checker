@@ -36,7 +36,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const render = (data) => {
     if (finished) return;
     if (data.status === "running") {
-      show("progressBox", "⏳ " + (data.progress || "Working...") + " Keep the Instagram tab open. This tab comes to the front when it's done.");
+      show("progressBox", "⏳ " + (data.progress || "Working...") + "\n\nKeep the Instagram tab open. This tab comes to the front when it's done.");
       return;
     }
     finished = true;
