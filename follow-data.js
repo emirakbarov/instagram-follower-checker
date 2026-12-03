@@ -114,11 +114,11 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     // ---- 2. download a list, re-walking until all unique accounts are in ----
     const fetchList = async (kind, label, want) => {
         const byName = new Map();
-        let pages = 0, passes = 0, firstPassPages = 0;
+        let pages = 0, passes = 0;
         while (passes < opts.maxPasses) {
             passes++;
             const before = byName.size;
-            let maxId = null, dupes = 0, pageInPass = 0;
+            let maxId = null, dupes = 0;
             do {
                 let url = "https://www.instagram.com/api/v1/friendships/" + userId + "/" + kind + "/?count=" + opts.pageSize;
                 if (maxId) url += "&max_id=" + encodeURIComponent(maxId);
@@ -134,16 +134,11 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
                     if (byName.has(u.username)) dupes++;
                     else byName.set(u.username, u);
                 }
-                pageInPass++;
-                const found = byName.size + (typeof want === "number" ? " / " + want : "") + " found";
-                progress(passes === 1
-                    ? "Fetching " + label + ": page " + pageInPass + " · " + found
-                    : "Re-checking " + label + " for accounts Instagram skipped (pass " + passes + " of up to " + opts.maxPasses + "): page " + pageInPass + (firstPassPages ? "/" + firstPassPages : "") + " · " + found);
+                progress("Fetching " + label + "... " + byName.size + (typeof want === "number" ? " / " + want : "") + (passes > 1 ? " (pass " + passes + ")" : ""));
                 maxId = json.next_max_id || null;
                 if (maxId) await sleep(jitter(opts.pageDelayMs));
             } while (maxId && pages < 2000);
 
-            if (passes === 1) firstPassPages = pageInPass;
             const done = typeof want === "number" ? byName.size >= want : dupes === 0;
             if (done || byName.size === before) break; // complete, or a pass found nobody new
             await sleep(jitter(opts.pageDelayMs));
