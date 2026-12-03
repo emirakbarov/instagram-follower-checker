@@ -97,7 +97,7 @@ test("rate limit on a list page: waits it out, reports progress, continues", asy
     const r = await fetchFollowData("emir", false, { ...FAST, onProgress: (m) => msgs.push(m) });
     assert.strictEqual(r.followers.length, 3);
     assert.ok(msgs.some((m) => /slow down/.test(m)));
-    assert.ok(msgs.some((m) => /Fetching Followers\.\.\. 3 \/ 3/.test(m)));
+    assert.ok(msgs.some((m) => /Fetching Followers: page \d+ · 3 \/ 3 found/.test(m)));
 });
 
 test("persistent rate limit on lists gives a 'wait 15 minutes' error", async () => {
@@ -140,4 +140,21 @@ test("a list that never completes stops once a pass finds nobody new, and warns"
     mockInstagram({ followers: [], following: [u("a")], counts: { followers: 0, following: 5 } });
     const r = await fetchFollowData("emir", false, FAST);
     assert.match(r.warnings[0], /Following: found 1 of 5/);
+});
+
+test("re-check passes show page position so progress never looks frozen", async () => {
+    const all = ["a", "b", "c", "d"].map((n) => u(n));
+    let walk = 0;
+    const msgs = [];
+    mockInstagram({
+        followers: [], following: all,
+        order: (kind, start, list) => {
+            if (kind !== "following") return list;
+            if (start === 0) walk++;
+            return walk === 1 && start > 0 ? [all[0], all[1], all[0], all[2]] : list;
+        },
+    });
+    await fetchFollowData("emir", false, { ...FAST, onProgress: (m) => msgs.push(m) });
+    assert.ok(msgs.includes("Re-checking Following for accounts Instagram skipped (pass 2 of up to 4): page 1/2 · 4 / 4 found")
+        || msgs.some((m) => /Re-checking Following .*pass 2 of up to 4\): page 1\/2 · \d \/ 4 found/.test(m)), msgs.join("\n"));
 });
