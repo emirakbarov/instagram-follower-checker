@@ -31,7 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const live = d.status === "running" && Date.now() - (d.heartbeat || 0) < STALE_MS;
     form.style.display = live ? "none" : "block";
     runningBox.style.display = live ? "block" : "none";
-    if (live) document.getElementById("runningText").textContent = "⏳ " + (d.progress || "A check is running...");
+    if (live) document.getElementById("runningText").textContent = "⏳ " + (d.progress || "A check is running...") + " You can close this popup; it keeps running.";
   });
   update();
   chrome.storage.onChanged.addListener((changes, area) => { if (area === "local") update(); });

@@ -70,7 +70,7 @@ async function runPopup({ tabUrl, fetchImpl, username = "emir" }) {
     const created = [], jobs = [];
     const chrome = {
         storage: { local: storage.local, onChanged: storage.onChanged },
-        tabs: { query: async () => [{ id: 7, url: tabUrl }], create: (o) => created.push(o.url) },
+        tabs: { query: async () => [{ id: 7, url: tabUrl }], create: (o) => created.push(o.url + (o.active ? "" : " (background)")) },
         runtime: { getURL: (p) => "chrome-extension://x/" + p },
         scripting: { executeScript: makeTab(storage, fetchImpl, jobs) },
     };
@@ -91,7 +91,8 @@ const okFetch = async (url) => {
 
 function openResults(storage) {
     const doc = fakeDocument();
-    const chrome = { storage: { local: storage.local, onChanged: storage.onChanged } };
+    const chrome = { storage: { local: storage.local, onChanged: storage.onChanged },
+        tabs: { getCurrent: (cb) => cb({ id: 5, active: false }), update: (id, o) => { doc.focused = o.active; } } };
     vm.runInNewContext(read("results.js"), { document: doc, chrome, console, navigator: {}, setTimeout });
     doc.fire("DOMContentLoaded");
     return doc;
@@ -104,7 +105,7 @@ test("results tab opens immediately, shows progress, then renders when the job f
     const slow = async (url) => { await gate; return okFetch(url); };
     const { storage, created, jobs, doc: popup } = await runPopup({ tabUrl: "https://www.instagram.com/", fetchImpl: slow });
 
-    assert.deepStrictEqual(created, ["chrome-extension://x/results.html"]);
+    assert.deepStrictEqual(created, ["chrome-extension://x/results.html (background)"]);
     assert.strictEqual(popup.els.run.disabled, true);
     const results = openResults(storage);
     assert.match(results.els.progressBox.textContent, /⏳/);
@@ -114,6 +115,8 @@ test("results tab opens immediately, shows progress, then renders when the job f
     await Promise.all(jobs);
     await tick();
     assert.strictEqual(results.els.progressBox.style.display, "none");
+    assert.strictEqual(results.focused, true); // came to the front when done
+    assert.match(results.els.statsLine.textContent, /requests/);
     assert.deepStrictEqual(rowText(results, "dontFollowMeBack-list"), ["c - C"]);
     assert.deepStrictEqual(rowText(results, "iDontFollowBack-list"), ["a - A"]);
     assert.strictEqual(results.els["followers-count"].textContent, "(2)");

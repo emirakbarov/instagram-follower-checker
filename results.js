@@ -1,5 +1,5 @@
 document.addEventListener("DOMContentLoaded", () => {
-  const KEYS = ["status", "progress", "error", "warnings", "followers", "followings", "dontFollowMeBack", "iDontFollowBack"];
+  const KEYS = ["status", "progress", "error", "warnings", "stats", "followers", "followings", "dontFollowMeBack", "iDontFollowBack"];
   const show = (id, text) => {
     const el = document.getElementById(id);
     el.textContent = text || "";
@@ -36,11 +36,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const render = (data) => {
     if (finished) return;
     if (data.status === "running") {
-      show("progressBox", "⏳ " + (data.progress || "Working...") + " Keep the Instagram tab open.");
+      show("progressBox", "⏳ " + (data.progress || "Working...") + " Keep the Instagram tab open. This tab comes to the front when it's done.");
       return;
     }
     finished = true;
     show("progressBox", "");
+    // bring this tab to the front once the run finishes (it opens in the background)
+    try { chrome.tabs.getCurrent((t) => { if (t && !t.active) chrome.tabs.update(t.id, { active: true }); }); } catch (e) { /* not in a tab */ }
     if (!data.status) {
       show("errorBox", "No results yet. Open instagram.com, click the extension and press Check.");
       return;
@@ -48,6 +50,14 @@ document.addEventListener("DOMContentLoaded", () => {
     if (data.error) show("errorBox", "⚠ " + data.error);
     const warnings = JSON.parse(data.warnings || "[]");
     if (warnings.length) show("warnBox", "⚠ " + warnings.join("\n"));
+    const stats = JSON.parse(data.stats || "null");
+    if (stats) {
+      const l = stats.lists || {};
+      const passes = (k) => (l[k] && l[k].passes > 1 ? `, ${l[k].passes} passes` : "");
+      show("statsLine", `Took ${stats.seconds}s · ${stats.requests} requests` +
+        (l.followers ? ` · followers ${l.followers.pages} pages${passes("followers")}` : "") +
+        (l.following ? ` · following ${l.following.pages} pages${passes("following")}` : ""));
+    }
 
     const lists = {
       followers: JSON.parse(data.followers || "[]"),

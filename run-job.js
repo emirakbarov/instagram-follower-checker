@@ -18,6 +18,7 @@
             dontFollowMeBack: JSON.stringify(data.dontFollowMeBack),
             iDontFollowBack: JSON.stringify(data.iDontFollowBack),
             warnings: JSON.stringify(data.warnings),
+            stats: JSON.stringify(data.stats),
             status: "done",
         });
     } catch (err) {

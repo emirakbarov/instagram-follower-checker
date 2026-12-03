@@ -9,7 +9,10 @@ document.getElementById("username-form").addEventListener("submit", async (e) =>
     const username = document.getElementById("username").value;
     const removeVerified = document.getElementById("verified-bool").checked;
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const openResults = () => chrome.tabs.create({ url: chrome.runtime.getURL("results.html") });
+    // `background`: open the results tab behind the Instagram tab, so the Instagram tab
+    // stays in front while it works (Chrome slows timers in background tabs), and the
+    // popup stays open showing live progress. The results tab comes forward when done.
+    const openResults = (background) => chrome.tabs.create({ url: chrome.runtime.getURL("results.html"), active: !background });
 
     // never start a second run on top of a live one: just show its progress
     const cur = await chrome.storage.local.get(["status", "heartbeat"]);
@@ -32,6 +35,8 @@ document.getElementById("username-form").addEventListener("submit", async (e) =>
         await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["follow-data.js", "run-job.js"] });
     } catch (err) {
         await chrome.storage.local.set({ status: "error", error: "Couldn't run in this tab: " + ((err && err.message) || err) });
+        openResults();
+        return;
     }
-    openResults();
+    openResults(true);
 });

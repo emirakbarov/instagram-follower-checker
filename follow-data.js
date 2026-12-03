@@ -32,10 +32,14 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
         }
     }
 
+    const startedAt = Date.now();
+    const stats = { requests: 0, lists: {} };
+
     // One GET. `waits429` = list of pauses to sit out rate limits (empty = fail fast).
     const getJson = async (url, waits429) => {
         let rateLimitHits = 0, serverErrors = 0;
         for (;;) {
+            stats.requests++;
             const res = await fetch(url, { credentials: "include", headers });
             if (res.ok) {
                 try { return await res.json(); }
@@ -139,6 +143,7 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
             if (done || byName.size === before) break; // complete, or a pass found nobody new
             await sleep(jitter(opts.pageDelayMs));
         }
+        stats.lists[kind] = { unique: byName.size, pages, passes };
         if (typeof want === "number" && byName.size < want) {
             warnings.push(label + ": found " + byName.size + " of " + want + " accounts. Instagram didn't return the rest, so a few people may be in the wrong list.");
         }
@@ -159,7 +164,9 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     const dontFollowMeBack = followings.filter((u) => !followerSet.has(u.username));
     const iDontFollowBack = followers.filter((u) => !followingSet.has(u.username));
 
-    return { followers, followings, dontFollowMeBack, iDontFollowBack, warnings };
+    stats.seconds = Math.round((Date.now() - startedAt) / 1000);
+    console.log("[Follower Checker] stats", stats);
+    return { followers, followings, dontFollowMeBack, iDontFollowBack, warnings, stats };
 }
 
 if (typeof module !== "undefined") module.exports = { fetchFollowData };
