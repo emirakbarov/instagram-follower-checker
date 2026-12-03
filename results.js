@@ -1,30 +1,49 @@
-// Results page: live progress while a check runs, then the four lists with search,
-// copy and clickable rows. Data arrives through chrome.storage.local from run-job.js.
+// Results page: live progress while a check runs, then the results of any tracked
+// account (switch between them, delete them), with "since the last check" changes,
+// search, copy, clickable rows and a chart.
+//
+// Data: run keys (status, progressState, error, currentAccount) from run-job.js, plus
+// trackedAccounts and one "acct:<id>" entry per account ({ last, history }).
 
-const LISTS = {
-    dontFollowMeBack: { label: "Don't follow you back", empty: ["Everyone you follow follows you back.", "Nice."] },
-    iDontFollowBack: { label: "You don't follow back", empty: ["You follow back everyone who follows you.", ""] },
-    followers: { label: "Followers", empty: ["No followers found.", ""] },
-    followings: { label: "Following", empty: ["You're not following anyone.", ""] },
-    newFollowers: { label: "New followers", empty: ["No new followers since your last check.", ""] },
-    lostFollowers: { label: "Unfollowed you", empty: ["Nobody unfollowed you since your last check.", "Nice."] },
-};
 const MAIN_LISTS = ["dontFollowMeBack", "iDontFollowBack", "followers", "followings"];
-const KEYS = ["status", "progressState", "error", "warnings", "stats", "meta", "changes", "history",
-    "followers", "followings", "dontFollowMeBack", "iDontFollowBack"];
+const RUN_KEYS = ["status", "progressState", "error", "currentAccount"];
 const fmt = (n) => Number(n).toLocaleString("en-GB");
-
-// a stable colour per username, so avatars are easy to tell apart
 const hue = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const when = (t) => new Date(t).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+const ago = (t) => {
+    const mins = Math.round((Date.now() - t) / 60000);
+    if (mins < 60) return mins <= 1 ? "just now" : mins + " min ago";
+    const hrs = Math.round(mins / 60);
+    if (hrs < 24) return hrs + "h ago";
+    const days = Math.round(hrs / 24);
+    return days === 1 ? "yesterday" : days + " days ago";
+};
+
+// list labels depend on whose account it is
+const labelsFor = (acct) => {
+    const own = !acct || acct.own;
+    const who = own ? null : "@" + acct.username;
+    return {
+        dontFollowMeBack: { label: own ? "Don't follow you back" : "Don't follow " + who + " back", empty: [own ? "Everyone you follow follows you back." : "Everyone " + who + " follows follows them back.", ""] },
+        iDontFollowBack: { label: own ? "You don't follow back" : who + " doesn't follow back", empty: [own ? "You follow back everyone who follows you." : who + " follows back all their followers.", ""] },
+        followers: { label: "Followers", empty: ["No followers found.", ""] },
+        followings: { label: "Following", empty: ["Not following anyone.", ""] },
+        newFollowers: { label: "New followers", empty: ["No new followers since the last check.", ""] },
+        lostFollowers: { label: own ? "Unfollowed you" : "Unfollowed " + who, empty: ["Nobody unfollowed since the last check.", ""] },
+    };
+};
 
 document.addEventListener("DOMContentLoaded", () => {
     const $ = (id) => document.getElementById(id);
     const show = (id, text) => { const el = $(id); el.textContent = text || ""; el.hidden = !text; };
 
-    let data = null;          // { key: [{username, full_name}] }
+    let accounts = [];       // trackedAccounts
+    let selected = null;     // { id, username, own, lastChecked }
+    let data = null;         // { key: [{id, username, full_name}] } for the selected account
+    let LISTS = labelsFor(null);
     let current = "dontFollowMeBack";
     let query = "";
-    let finished = false;
+    let mode = null;         // "running" | "results"
 
     // ---------- theme ----------
     const applyTheme = (dark) => document.documentElement.classList.toggle("dark", dark);
@@ -54,7 +73,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
-    // ---------- list rendering ----------
+    // ---------- rows ----------
     const makeRow = (item) => {
         const li = document.createElement("li");
         li.dataset.username = item.username;
@@ -64,12 +83,10 @@ document.addEventListener("DOMContentLoaded", () => {
         a.target = "_blank";
         a.rel = "noopener noreferrer";
         a.title = "Open @" + item.username + " on Instagram";
-
         const av = document.createElement("span");
         av.className = "avatar";
         av.style.background = "hsl(" + hue(item.username) + " 55% 52%)";
         av.textContent = (item.username || "?").replace(/[^a-z0-9]/gi, "").charAt(0) || "?";
-
         const who = document.createElement("span");
         who.className = "who";
         const u = document.createElement("span");
@@ -82,11 +99,9 @@ document.addEventListener("DOMContentLoaded", () => {
             n.textContent = item.full_name;
             who.appendChild(n);
         }
-
         const open = document.createElement("span");
         open.className = "open";
         open.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg>';
-
         a.appendChild(av);
         a.appendChild(who);
         a.appendChild(open);
@@ -131,94 +146,132 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll(".tab-button").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab)));
     $("search").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase().replace(/^@/, ""); renderList(current); });
 
-    // ---------- main render ----------
-    const render = (d) => {
-        if (finished) return;
-        if (d.status === "running") {
-            $("progressBox").hidden = false;
-            const st = JSON.parse(d.progressState || "null") || {};
-            $("progressTitle").textContent = st.followers || st.following ? "Fetching your lists…" : "Looking up your account…";
-            renderBar("followers", st.followers);
-            renderBar("following", st.following);
-            show("progressNote", st.note);
-            return;
+    // ---------- account switcher ----------
+    const renderAccountBar = () => {
+        const bar = $("accountBar");
+        bar.replaceChildren();
+        bar.hidden = accounts.length === 0;
+        if (!accounts.length) return;
+        const label = document.createElement("span");
+        label.className = "label";
+        label.textContent = "Tracked:";
+        bar.appendChild(label);
+        for (const acc of accounts) {
+            // a chip = [select button][remove button], side by side (buttons can't nest)
+            const chip = document.createElement("div");
+            chip.className = "acct" + (selected && selected.id === acc.id ? " active" : "");
+            chip.dataset.account = acc.id;
+            const main = document.createElement("button");
+            main.type = "button";
+            main.className = "acct-main";
+            main.dataset.account = acc.id;
+            main.title = "Last checked " + when(acc.lastChecked);
+            const name = document.createElement("span");
+            name.textContent = "@" + acc.username;
+            main.appendChild(name);
+            if (acc.own) {
+                const you = document.createElement("span");
+                you.className = "you";
+                you.textContent = "You";
+                main.appendChild(you);
+            }
+            const w = document.createElement("span");
+            w.className = "when";
+            w.textContent = ago(acc.lastChecked);
+            main.appendChild(w);
+            main.addEventListener("click", () => showAccount(acc.id));
+            const x = document.createElement("button");
+            x.type = "button";
+            x.className = "x";
+            x.dataset.remove = acc.id;
+            x.title = "Stop tracking @" + acc.username;
+            x.setAttribute("aria-label", "Stop tracking @" + acc.username);
+            x.textContent = "\u00d7";
+            x.addEventListener("click", () => removeAccount(acc));
+            chip.appendChild(main);
+            chip.appendChild(x);
+            bar.appendChild(chip);
         }
-        finished = true;
-        $("progressBox").hidden = true;
-        // this tab opens in the background; bring it forward once the run is done
-        try { chrome.tabs.getCurrent((t) => { if (t && !t.active) chrome.tabs.update(t.id, { active: true }); }); } catch (e) { /* not in a tab */ }
+    };
 
-        if (!d.status || d.status === "cancelled") {
-            show("errorBox", "No results yet. Open instagram.com, click the extension and press Check followers.");
-            return;
-        }
-        if (d.error) show("errorBox", d.error);
-        const warnings = JSON.parse(d.warnings || "[]");
-        if (warnings.length) show("warnBox", warnings.join("\n"));
-        if (d.status !== "done") return;
+    const removeAccount = async (acc) => {
+        if (typeof confirm === "function" && !confirm("Stop tracking @" + acc.username + "? Its saved results and history will be deleted.")) return;
+        accounts = accounts.filter((a) => a.id !== acc.id);
+        await chrome.storage.local.remove(["acct:" + acc.id]);
+        await chrome.storage.local.set({ trackedAccounts: accounts });
+        if (selected && selected.id === acc.id) {
+            if (accounts.length) await showAccount(accounts[0].id);
+            else { selected = null; data = null; $("resultsArea").hidden = true; $("accountLine").textContent = "Results"; renderAccountBar(); show("errorBox", "No tracked accounts. Open instagram.com, click the extension and press Check followers."); show("statsLine", ""); }
+        } else renderAccountBar();
+    };
+
+    // ---------- one account's results ----------
+    const resetNotes = () => ["infoLine", "historyNote", "warnBox", "changesNote"].forEach((id) => show(id, ""));
+
+    const showAccount = async (id) => {
+        const acc = accounts.find((a) => a.id === id) || accounts[0];
+        if (!acc) return;
+        selected = acc;
+        LISTS = labelsFor(acc);
+        const key = "acct:" + acc.id;
+        const entry = (await chrome.storage.local.get([key]))[key] || {};
+        const last = entry.last;
+        renderAccountBar();
+        resetNotes();
+        query = "";
+        $("search").value = "";
+        if (!last) { $("resultsArea").hidden = true; return; }
 
         data = {};
-        for (const key of MAIN_LISTS) data[key] = JSON.parse(d[key] || "[]");
-        for (const key of MAIN_LISTS) $(key + "-count").textContent = fmt(data[key].length);
-        renderChanges(JSON.parse(d.changes || "null"));
-        renderChart(d.history);
+        for (const k of MAIN_LISTS) data[k] = last[k] || [];
+        for (const k of MAIN_LISTS) $(k + "-count").textContent = fmt(data[k].length);
+        $("k-dontFollowMeBack").textContent = LISTS.dontFollowMeBack.label;
+        $("k-iDontFollowBack").textContent = LISTS.iDontFollowBack.label;
+        $("k-lostFollowers").textContent = LISTS.lostFollowers.label;
 
-        const meta = JSON.parse(d.meta || "null");
-        if (meta) {
-            const when = new Date(meta.finishedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
-            $("accountLine").textContent = (meta.confirmed ? "@" + meta.username : "Your account") + " · checked " + when;
-            const info = [];
-            if (meta.hiddenVerified) {
-                const h = (meta.hiddenVerified.followers || 0) + (meta.hiddenVerified.following || 0);
-                if (h) info.push("Verified accounts hidden: " + fmt(meta.hiddenVerified.following || 0) + " you follow, " + fmt(meta.hiddenVerified.followers || 0) + " following you.");
+        const meta = last.meta || {};
+        $("accountLine").textContent = (meta.confirmed === false ? "Your account" : "@" + acc.username) + " · checked " + when(meta.finishedAt || acc.lastChecked);
+        if (meta.hiddenVerified) {
+            const h = meta.hiddenVerified;
+            if ((h.followers || 0) + (h.following || 0)) {
+                show("infoLine", "Verified accounts hidden: " + fmt(h.following || 0) + (acc.own ? " you follow, " : " they follow, ") + fmt(h.followers || 0) + " following " + (acc.own ? "you." : "them."));
             }
-            show("infoLine", info.join(" "));
         }
+        if ((last.warnings || []).length) show("warnBox", last.warnings.join("\n"));
+        if (last.stats) show("statsLine", "Took " + last.stats.seconds + "s · " + fmt(last.stats.requests) + " requests");
+        $("clearHistoryBtn").textContent = acc.own ? "Clear history" : "Clear @" + acc.username + "'s history";
 
-        const stats = JSON.parse(d.stats || "null");
-        if (stats) show("statsLine", "Took " + stats.seconds + "s · " + fmt(stats.requests) + " requests");
-
+        renderChanges(last.changes, acc);
+        renderChart(entry.history);
         $("resultsArea").hidden = false;
-        selectTab(current);
+        selectTab("dontFollowMeBack"); // that's what people come for
     };
 
-
-    // ---------- since your last check ----------
-    const ago = (t) => {
-        const mins = Math.round((Date.now() - t) / 60000);
-        if (mins < 60) return mins <= 1 ? "a minute ago" : mins + " minutes ago";
-        const hrs = Math.round(mins / 60);
-        if (hrs < 24) return hrs === 1 ? "an hour ago" : hrs + " hours ago";
-        const days = Math.round(hrs / 24);
-        return days === 1 ? "yesterday" : days + " days ago";
-    };
-    const renderChanges = (ch) => {
+    const renderChanges = (ch, acc) => {
         data.newFollowers = [];
         data.lostFollowers = [];
+        $("changesBox").hidden = true;
         if (!ch) return;
         if (ch.skipped === "incomplete") {
-            show("historyNote", "Instagram didn't return your full lists this time, so this check wasn't compared with the last one (that would show people who didn't really unfollow). Run it again later.");
+            show("historyNote", "Instagram didn't return the full lists this time, so this check wasn't compared with the last one (that would show people who didn't really unfollow). Run it again later.");
             return;
         }
-        if (ch.skipped) return; // someone else's account: history is only kept for yours
+        if (ch.skipped) return;
         if (ch.baseline) {
-            show("historyNote", "First check saved. Next time, you'll see exactly who followed and unfollowed you since now.");
+            show("historyNote", "First check saved for @" + acc.username + ". Next time, you'll see exactly who followed and unfollowed since now.");
             return;
         }
         data.newFollowers = ch.newFollowers || [];
         data.lostFollowers = ch.lostFollowers || [];
         $("newFollowers-count").textContent = "+" + fmt(data.newFollowers.length);
-        $("lostFollowers-count").textContent = (data.lostFollowers.length ? "\u2212" : "") + fmt(data.lostFollowers.length);
-        const since = new Date(ch.since);
-        $("changesSince").textContent = since.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) + " (" + ago(ch.since) + ")";
+        $("lostFollowers-count").textContent = (data.lostFollowers.length ? "−" : "") + fmt(data.lostFollowers.length);
+        $("changesSince").textContent = when(ch.since) + " (" + ago(ch.since) + ")";
+        const subj = acc.own ? "you" : "@" + acc.username;
         const yours = [];
-        if ((ch.youFollowed || []).length) yours.push("you followed " + fmt(ch.youFollowed.length));
-        if ((ch.youUnfollowed || []).length) yours.push("you unfollowed " + fmt(ch.youUnfollowed.length));
+        if ((ch.youFollowed || []).length) yours.push(subj + " followed " + fmt(ch.youFollowed.length));
+        if ((ch.youUnfollowed || []).length) yours.push(subj + " unfollowed " + fmt(ch.youUnfollowed.length));
         show("changesNote", yours.length ? "Also since then: " + yours.join(", ") + "." : "");
         $("changesBox").hidden = false;
-        // land on the most interesting list
-        if (data.lostFollowers.length) current = "lostFollowers";
-        else if (data.newFollowers.length) current = "newFollowers";
     };
 
     // ---------- chart ----------
@@ -227,7 +280,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const box = $("chart");
         if (pts.length < 2) {
             box.innerHTML = "";
-            show("chartHint", "Your chart starts after your second check. Run a check every few days to see the trend.");
+            show("chartHint", "The chart starts after the second check. Run a check every few days to see the trend.");
             return;
         }
         show("chartHint", "");
@@ -240,10 +293,9 @@ document.addEventListener("DOMContentLoaded", () => {
         const X = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
         const Y = (v) => T + (1 - (v - lo) / Math.max(1, hi - lo)) * (H - T - B);
         const line = (k) => pts.map((p, i) => (i ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p[k]).toFixed(1)).join(" ");
-        const dots = (k) => pts.map((p) => '<circle class="d-' + k + '" cx="' + X(p.t).toFixed(1) + '" cy="' + Y(p[k]).toFixed(1) + '" r="3"><title>' +
-            new Date(p.t).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + ": " + fmt(p[k]) + " " + k + "</title></circle>").join("");
-        const ticks = [lo, Math.round((lo + hi) / 2), hi];
         const day = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+        const dots = (k) => pts.map((p) => '<circle class="d-' + k + '" cx="' + X(p.t).toFixed(1) + '" cy="' + Y(p[k]).toFixed(1) + '" r="3"><title>' + day(p.t) + ": " + fmt(p[k]) + " " + k + "</title></circle>").join("");
+        const ticks = [lo, Math.round((lo + hi) / 2), hi];
         box.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Followers and following over time">' +
             ticks.map((v) => '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v) + '" y2="' + Y(v) + '"/>' +
                 '<text class="axis" x="' + (L - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + fmt(v) + "</text>").join("") +
@@ -255,10 +307,15 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     $("clearHistoryBtn").addEventListener("click", async () => {
-        if (typeof confirm === "function" && !confirm("Clear your follower history? Your next check will start a new history.")) return;
-        await chrome.storage.local.remove(["history"]);
+        if (!selected) return;
+        if (typeof confirm === "function" && !confirm("Clear the follower history for @" + selected.username + "? The next check starts a new one.")) return;
+        const key = "acct:" + selected.id;
+        const entry = (await chrome.storage.local.get([key]))[key] || {};
+        if (entry.last) entry.last.changes = null;
+        entry.history = null;
+        await chrome.storage.local.set({ [key]: entry });
         $("changesBox").hidden = true;
-        show("historyNote", "History cleared. Your next check starts a new one.");
+        show("historyNote", "History cleared. The next check starts a new one.");
         renderChart(null);
     });
 
@@ -271,11 +328,50 @@ document.addEventListener("DOMContentLoaded", () => {
     $("copyBtn").addEventListener("click", () => copy(filtered(current).map((x) => "@" + x.username).join("\n")));
     $("copyAllBtn").addEventListener("click", () => {
         if (!data) return;
-        copy(Object.keys(LISTS).filter((k) => data[k] && (MAIN_LISTS.includes(k) || !$("changesBox").hidden)).map((k) => LISTS[k].label + " (" + data[k].length + "):\n" + data[k].map((x) => "@" + x.username).join("\n")).join("\n\n"));
+        const keys = MAIN_LISTS.concat($("changesBox").hidden ? [] : ["newFollowers", "lostFollowers"]);
+        copy(keys.map((k) => LISTS[k].label + " (" + data[k].length + "):\n" + data[k].map((x) => "@" + x.username).join("\n")).join("\n\n"));
     });
-    // ---------- start (last, so every helper above is defined) ----------
-    chrome.storage.local.get(KEYS, render);
+
+    // ---------- page state ----------
+    const refresh = async () => {
+        const d = await chrome.storage.local.get(RUN_KEYS);
+        if (d.status === "running") {
+            mode = "running";
+            $("progressBox").hidden = false;
+            $("resultsArea").hidden = true;
+            $("accountBar").hidden = true;
+            const st = JSON.parse(d.progressState || "null") || {};
+            $("progressTitle").textContent = st.followers || st.following ? "Fetching the lists…" : "Looking up the account…";
+            renderBar("followers", st.followers);
+            renderBar("following", st.following);
+            show("progressNote", st.note);
+            return;
+        }
+        const wasRunning = mode === "running";
+        if (mode === "results" && !wasRunning) return; // already showing results
+        mode = "results";
+        $("progressBox").hidden = true;
+        // this tab opens in the background; bring it forward once a run finishes
+        if (wasRunning || d.status === "done" || d.status === "error") {
+            try { chrome.tabs.getCurrent((t) => { if (t && !t.active) chrome.tabs.update(t.id, { active: true }); }); } catch (e) { /* not in a tab */ }
+        }
+        show("errorBox", d.status === "error" ? d.error : "");
+        accounts = (await chrome.storage.local.get(["trackedAccounts"])).trackedAccounts || [];
+        if (!accounts.length) {
+            renderAccountBar();
+            if (d.status !== "error") show("errorBox", "No results yet. Open instagram.com, click the extension and press Check followers.");
+            return;
+        }
+        const pick = d.status === "done" && d.currentAccount ? d.currentAccount : (selected ? selected.id : accounts[0].id);
+        await showAccount(pick);
+    };
+
+    refresh();
     chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === "local" && (changes.status || changes.progressState)) chrome.storage.local.get(KEYS, render);
+        if (area !== "local") return;
+        if (changes.status || changes.progressState) {
+            if (changes.status && changes.status.newValue === "done") mode = "running"; // force a reload
+            refresh();
+        }
     });
 });

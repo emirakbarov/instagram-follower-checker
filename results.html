@@ -57,6 +57,18 @@
     li.empty { padding: 36px 16px; text-align: center; color: var(--muted); }
     li.empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
 
+    .accounts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .acct { display: inline-flex; align-items: center; gap: 2px; height: 34px; padding: 0 5px 0 0; border-radius: 99px;
+      border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow); }
+    .acct:hover { background: var(--surface-2); }
+    .acct-main { display: inline-flex; align-items: center; gap: 8px; height: 100%; padding: 0 6px 0 12px; border: 0; background: none;
+      color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; border-radius: 99px; }
+    .acct.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .acct .you { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); background: var(--accent-soft); padding: 2px 6px; border-radius: 99px; }
+    .acct .when { font-weight: 500; color: var(--faint); font-size: 12px; }
+    .acct .x { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); border: 0; background: none; cursor: pointer; font-size: 15px; line-height: 1; }
+    .acct .x:hover { background: var(--err-bg); color: var(--err-text); }
+    .accounts .label { font-size: 12.5px; color: var(--muted); margin-right: 2px; }
     .changes { padding: 16px; display: grid; gap: 12px; }
     .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .section-head h2 { margin: 0; font-size: 15px; }
@@ -118,23 +130,26 @@
     <div class="notice notice-error" id="errorBox" hidden></div>
     <div class="notice notice-warn" id="warnBox" hidden></div>
 
+    <nav class="accounts" id="accountBar" hidden aria-label="Tracked accounts"></nav>
+
     <div id="resultsArea" hidden>
-      <section class="card changes" id="changesBox" hidden>
-        <div class="section-head"><h2>Since your last check</h2><span id="changesSince"></span></div>
-        <div class="changes-grid">
-          <button class="stat tab-button gain" type="button" data-tab="newFollowers"><span class="k">New followers</span><span class="v" id="newFollowers-count">0</span></button>
-          <button class="stat tab-button loss" type="button" data-tab="lostFollowers"><span class="k">Unfollowed you</span><span class="v" id="lostFollowers-count">0</span></button>
-        </div>
-        <p id="changesNote" hidden></p>
-      </section>
-      <div class="notice notice-warn" id="historyNote" hidden style="margin-bottom:18px;"></div>
-      <div class="summary" style="margin-top:18px;">
-        <button class="stat tab-button active" type="button" data-tab="dontFollowMeBack"><span class="k">Don't follow you back</span><span class="v" id="dontFollowMeBack-count">0</span></button>
-        <button class="stat tab-button" type="button" data-tab="iDontFollowBack"><span class="k">You don't follow back</span><span class="v" id="iDontFollowBack-count">0</span></button>
+      <div class="summary">
+        <button class="stat tab-button active" type="button" data-tab="dontFollowMeBack"><span class="k" id="k-dontFollowMeBack">Don't follow you back</span><span class="v" id="dontFollowMeBack-count">0</span></button>
+        <button class="stat tab-button" type="button" data-tab="iDontFollowBack"><span class="k" id="k-iDontFollowBack">You don't follow back</span><span class="v" id="iDontFollowBack-count">0</span></button>
         <button class="stat tab-button" type="button" data-tab="followers"><span class="k">Followers</span><span class="v" id="followers-count">0</span></button>
         <button class="stat tab-button" type="button" data-tab="followings"><span class="k">Following</span><span class="v" id="followings-count">0</span></button>
       </div>
       <p id="infoLine" hidden></p>
+
+      <section class="card changes" id="changesBox" hidden style="margin-top:18px;">
+        <div class="section-head"><h2>Since the last check</h2><span id="changesSince"></span></div>
+        <div class="changes-grid">
+          <button class="stat tab-button gain" type="button" data-tab="newFollowers"><span class="k">New followers</span><span class="v" id="newFollowers-count">0</span></button>
+          <button class="stat tab-button loss" type="button" data-tab="lostFollowers"><span class="k" id="k-lostFollowers">Unfollowed you</span><span class="v" id="lostFollowers-count">0</span></button>
+        </div>
+        <p id="changesNote" hidden></p>
+      </section>
+      <div class="notice notice-warn" id="historyNote" hidden style="margin-top:18px;"></div>
 
       <section class="card listcard" style="margin-top:18px;">
         <div class="toolbar">

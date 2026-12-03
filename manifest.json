@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Instagram Follower Tracker",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "An Instagram extension to check who doesn’t follow you back",
   "permissions": [
     "scripting",
     "activeTab",
-    "storage"
+    "storage",
+    "unlimitedStorage"
   ],
   "action": {
     "default_popup": "popup.html",

@@ -71,10 +71,11 @@ async function openPopup(b) {
     await tick();
     return doc;
 }
-function openResults(b) {
+async function openResults(b) {
     const doc = loadDocument("results.html");
     vm.runInNewContext(read("results.js"), { document: doc, chrome: b.chrome, console, Date, JSON, setTimeout, navigator: { clipboard: { writeText: async (t) => { b.copied = t; } } }, window: { matchMedia: () => ({ matches: false }) } });
     doc.fire("DOMContentLoaded");
+    await tick();
     return doc;
 }
 const visible = (doc) => ["notInstagram", "username-form", "runningBox", "doneBox"].filter((v) => !doc.els[v].hidden);
@@ -119,7 +120,7 @@ test("full run: progress in popup + results, then lists, counts, clickable rows,
     assert.deepStrictEqual(b.created, [{ url: "chrome-extension://x/results.html", active: false }]);
     assert.deepStrictEqual(visible(popup), ["runningBox"]);
     assert.strictEqual(b.storage.store.lastUsername, "emir");
-    const results = openResults(b);
+    const results = await openResults(b);
     assert.strictEqual(results.els.progressBox.hidden, false);
     assert.strictEqual(results.els.resultsArea.hidden, true);
 
@@ -166,7 +167,7 @@ test("hiding verified accounts is explained on the results page", async () => {
     popup.els["verified-bool"].checked = true;
     await popup.els["username-form"].dispatch("submit");
     await Promise.all(b.jobs);
-    const results = openResults(b);
+    const results = await openResults(b);
     assert.deepStrictEqual(rows(results, "dontFollowMeBack"), ["c"]);
     assert.strictEqual(results.els.infoLine.hidden, false);
     assert.match(results.els.infoLine.textContent, /Verified accounts hidden: 1 you follow, 0 following you/);
@@ -181,7 +182,7 @@ test("rate-limited lookup: no scary warning, just 'Your account'", async () => {
     popup.els.username.value = "emir";
     await popup.els["username-form"].dispatch("submit");
     await Promise.all(b.jobs);
-    const results = openResults(b);
+    const results = await openResults(b);
     assert.strictEqual(results.els.warnBox.hidden, true);
     assert.strictEqual(results.els.errorBox.hidden, true);
     assert.match(results.els.accountLine.textContent, /^Your account · checked/);
@@ -254,19 +255,19 @@ test("API failure is shown as a readable error, not empty lists", async () => {
     popup.els.username.value = "nobody";
     await popup.els["username-form"].dispatch("submit");
     await Promise.all(b.jobs);
-    const results = openResults(b);
+    const results = await openResults(b);
     assert.strictEqual(results.els.errorBox.hidden, false);
     assert.strictEqual(results.els.resultsArea.hidden, true);
 });
 
-test("results page with nothing stored explains what to do", () => {
-    const results = openResults(makeBrowser({ fetchImpl: igFetch() }));
+test("results page with nothing stored explains what to do", async () => {
+    const results = await openResults(makeBrowser({ fetchImpl: igFetch() }));
     assert.match(results.els.errorBox.textContent, /No results yet/);
 });
 
 test("dark mode toggle is remembered", async () => {
     const b = makeBrowser({ fetchImpl: igFetch() });
-    const results = openResults(b);
+    const results = await openResults(b);
     await results.els.darkToggle.dispatch("click");
     assert.strictEqual(results.documentElement.classList.contains("dark"), true);
     assert.strictEqual(b.storage.store.darkMode, true);
@@ -313,8 +314,9 @@ test("history: first check saves a baseline; second shows who followed and unfol
     assert.strictEqual(results.els["newFollowers-count"].textContent, "+1");
     assert.strictEqual(results.els["lostFollowers-count"].textContent, "−1");
     assert.match(results.els.changesNote.textContent, /you followed 1/);
-    // opens straight onto "Unfollowed you"
-    assert.ok(results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "lostFollowers").classList.contains("active"));
+    // still opens on "Don't follow you back"; the changes are one click away
+    assert.ok(results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "dontFollowMeBack").classList.contains("active"));
+    await results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "lostFollowers").dispatch("click");
     assert.deepStrictEqual(rows(results, "lostFollowers"), ["b"]);
     assert.strictEqual(results.els.listTitle.textContent, "Unfollowed you");
     assert.strictEqual(results.els.showing.textContent, "1 account");
@@ -363,21 +365,94 @@ test("history: an incomplete check isn't compared or saved", async () => {
     assert.strictEqual(b.storage.store.history, saved);
 });
 
-test("history: checking someone else's account doesn't touch your history", async () => {
-    const b = makeBrowser({ fetchImpl: lists({ followers: ["a"], following: [] }) });
+// Instagram as seen from your account (id 1) plus a friend (id 999)
+const twoAccounts = (mine, friend) => async (url) => {
+    const p = new URL(url).pathname;
+    if (p === "/api/v1/users/1/info/") return ok({ user: { username: "emir", follower_count: mine.followers.length, following_count: mine.following.length } });
+    if (p === "/api/v1/users/web_profile_info/") return ok({ data: { user: { id: "999", edge_followed_by: { count: friend.followers.length }, edge_follow: { count: friend.following.length } } } });
+    const who = p.includes("/friendships/999/") ? friend : mine;
+    if (p.endsWith("/followers/")) return ok({ users: users(...who.followers) });
+    if (p.endsWith("/following/")) return ok({ users: users(...who.following) });
+    return { ok: false, status: 404, json: async () => ({}) };
+};
+const chipNames = (doc) => doc.els.accountBar.children.filter((c) => c.dataset && c.dataset.account).map((c) => c.children[0].children[0].textContent);
+const chip = (doc, name) => doc.els.accountBar.children.find((c) => c.dataset && c.dataset.account && c.children[0].children[0].textContent === name);
+
+test("multi-account: each checked account is tracked separately; you're always first", async () => {
+    const mine = { followers: ["a", "b"], following: ["a"] }, friend = { followers: ["f1"], following: ["f1", "f2"] };
+    const b = makeBrowser({ fetchImpl: twoAccounts(mine, friend) });
     await runCheck(b);
-    const saved = b.storage.store.history;
-    const inner = b.fetch;
-    b.fetch = async (url) => {
-        const p = new URL(url).pathname;
-        if (p === "/api/v1/users/web_profile_info/") return ok({ data: { user: { id: "999", edge_followed_by: { count: 0 }, edge_follow: { count: 0 } } } });
-        if (p.includes("/friendships/999/")) return ok({ users: [] });
-        return inner(url);
-    };
     const results = await runCheck(b, { username: "friend" });
-    assert.strictEqual(b.storage.store.history, saved);
-    assert.strictEqual(results.els.changesBox.hidden, true);
-    assert.strictEqual(results.els.historyNote.hidden, true);
+    assert.deepStrictEqual(chipNames(results), ["@emir", "@friend"]);
+    assert.ok(chip(results, "@friend").classList.contains("active")); // shows the one just checked
+    assert.match(results.els.accountLine.textContent, /^@friend · checked/);
+    assert.strictEqual(results.els["k-dontFollowMeBack"].textContent, "Don't follow @friend back");
+    assert.deepStrictEqual(rows(results, "dontFollowMeBack"), ["f2"]);
+    assert.match(results.els.historyNote.textContent, /First check saved for @friend/);
+    // your own history is untouched by checking a friend
+    assert.strictEqual(b.storage.store["acct:1"].history.points.length, 1);
+    assert.strictEqual(b.storage.store["acct:999"].history.points.length, 1);
+});
+
+test("multi-account: clicking an account switches the whole page to it", async () => {
+    const mine = { followers: ["a", "b"], following: ["a", "x"] }, friend = { followers: ["f1"], following: ["f1", "f2"] };
+    const b = makeBrowser({ fetchImpl: twoAccounts(mine, friend) });
+    await runCheck(b);
+    const results = await runCheck(b, { username: "friend" });
+    await chip(results, "@emir").children[0].dispatch("click");
+    await tick();
+    assert.ok(chip(results, "@emir").classList.contains("active"));
+    assert.strictEqual(results.els["k-dontFollowMeBack"].textContent, "Don't follow you back");
+    assert.deepStrictEqual(rows(results, "dontFollowMeBack"), ["x"]);
+    assert.strictEqual(results.els["followers-count"].textContent, "2");
+    assert.match(results.els.accountLine.textContent, /^@emir · checked/);
+});
+
+test("multi-account: each account gets its own 'since the last check'", async () => {
+    const mine = { followers: ["a", "b"], following: [] }, friend = { followers: ["f1", "f2"], following: [] };
+    const b = makeBrowser({ fetchImpl: twoAccounts(mine, friend) });
+    await runCheck(b);
+    await runCheck(b, { username: "friend" });
+    friend.followers = ["f1"];                       // f2 unfollows your friend
+    const results = await runCheck(b, { username: "friend" });
+    assert.strictEqual(results.els["k-lostFollowers"].textContent, "Unfollowed @friend");
+    await results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "lostFollowers").dispatch("click");
+    assert.deepStrictEqual(rows(results, "lostFollowers"), ["f2"]);
+    await chip(results, "@emir").children[0].dispatch("click");
+    await tick();
+    assert.strictEqual(results.els.changesBox.hidden, true); // nothing to compare for you yet
+    assert.match(results.els.historyNote.textContent, /First check saved for @emir/);
+});
+
+test("multi-account: removing an account deletes its data and switches away", async () => {
+    const b = makeBrowser({ fetchImpl: twoAccounts({ followers: ["a"], following: [] }, { followers: ["f1"], following: [] }) });
+    await runCheck(b);
+    const results = await runCheck(b, { username: "friend" });
+    await chip(results, "@friend").children[1].dispatch("click"); // the x
+    await tick();
+    assert.deepStrictEqual(chipNames(results), ["@emir"]);
+    assert.strictEqual(b.storage.store["acct:999"], undefined);
+    assert.deepStrictEqual(Array.from(b.storage.store.trackedAccounts, (a) => a.username), ["emir"]);
+    assert.match(results.els.accountLine.textContent, /^@emir/);
+    // remove the last one too
+    await chip(results, "@emir").children[1].dispatch("click");
+    await tick();
+    assert.strictEqual(results.els.resultsArea.hidden, true);
+    assert.match(results.els.errorBox.textContent, /No tracked accounts/);
+});
+
+test("multi-account: the popup offers tracked accounts as one-click picks", async () => {
+    const b = makeBrowser({ fetchImpl: twoAccounts({ followers: ["a"], following: [] }, { followers: [], following: [] }) });
+    await runCheck(b);
+    await runCheck(b, { username: "friend" });
+    const popup = await openPopup(b);
+    await popup.els.newCheckBtn.dispatch("click");
+    const picks = popup.els.trackedChips.children;
+    assert.strictEqual(popup.els.trackedChips.hidden, false);
+    assert.deepStrictEqual(picks.map((c) => c.textContent), ["@emir (you)", "@friend"]);
+    await picks[1].dispatch("click");
+    assert.strictEqual(popup.els.username.value, "friend");
+    assert.ok(picks[1].classList.contains("on"));
 });
 
 test("history: survives starting a new check, and Clear history removes it", async () => {

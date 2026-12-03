@@ -40,6 +40,7 @@ class El {
     set innerHTML(v) { this._html = v; this.children = []; }
     get firstElementChild() { if (!this.children.length) this.children.push(new El("span")); return this.children[0]; }
     appendChild(c) { this.children.push(c); return c; }
+    setAttribute(k, v) { (this.attrs = this.attrs || {})[k] = String(v); }
     replaceChildren() { this.children = []; this._text = ""; }
     addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
     async dispatch(t, ev) { for (const fn of this.listeners[t] || []) await fn(Object.assign({ preventDefault() {}, target: this }, ev)); }

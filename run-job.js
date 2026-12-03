@@ -1,9 +1,14 @@
-// Injected into the instagram.com tab right after follow-data.js. Reads the job the
-// popup queued in storage, runs it here and writes progress and results back to
-// storage. Running from the tab (not the popup) means it survives the popup closing.
+// Injected into the instagram.com tab right after follow-data.js and history.js.
+// Reads the job the popup queued in storage, runs it here and saves the results.
+// Running from the tab (not the popup) means it survives the popup closing.
 //
 // Each job has an id. Re-injecting the same job is ignored; a newer job, or the user
 // pressing Cancel, makes an older run stop at its next page and discard its output.
+//
+// Storage written:
+//   trackedAccounts: [{ id, username, own, lastChecked }]  (your account first)
+//   "acct:<id>":     { last: { lists, meta, stats, warnings, changes }, history }
+//   run keys:        status, progress, error, currentAccount, meta, stats
 (async () => {
     const { job } = await chrome.storage.local.get("job");
     if (!job || window.__followerCheckerJob === job.id) return;
@@ -21,29 +26,42 @@
             onProgress: (text, state) => set({ progress: text, progressState: JSON.stringify(state), heartbeat: Date.now() }),
             shouldStop: stale,
         });
-        // follower history (your own account only). An incomplete download would
-        // look like people unfollowing, so those checks aren't compared or saved.
+        if (stale()) return;
+        const meta = data.meta, id = meta.accountId, key = "acct:" + id;
+        const store = await chrome.storage.local.get([key, "trackedAccounts", "history"]);
+        const saved = store[key] || {};
+        let history = saved.history || null;
+        // one-off: adopt history saved by the single-account test build
+        if (!history && store.history && store.history.accountId === id) history = store.history;
+
+        // An incomplete download would look like people unfollowing, so those checks
+        // aren't compared or saved into the history.
         let changes;
-        if (!data.meta.ownAccount) changes = { skipped: "notOwn" };
-        else if (data.warnings.length) changes = { skipped: "incomplete" };
+        if (data.warnings.length) changes = { skipped: "incomplete" };
         else {
-            const { history } = await chrome.storage.local.get("history");
             const r = recordCheck(history, {
-                accountId: data.meta.accountId, username: data.meta.username, t: data.meta.finishedAt,
+                accountId: id, username: meta.username, t: meta.finishedAt,
                 followers: data.everyone.followers, following: data.everyone.following,
             });
+            history = r.history;
             changes = r.changes;
-            if (!stale()) await chrome.storage.local.set({ history: r.history });
         }
+
+        const last = {
+            followers: data.followers, followings: data.followings,
+            dontFollowMeBack: data.dontFollowMeBack, iDontFollowBack: data.iDontFollowBack,
+            warnings: data.warnings, stats: data.stats, meta, changes,
+        };
+        const tracked = (store.trackedAccounts || []).filter((a) => a.id !== id);
+        tracked.push({ id, username: meta.username, own: !!meta.ownAccount, lastChecked: meta.finishedAt });
+        tracked.sort((a, b) => (b.own - a.own) || (b.lastChecked - a.lastChecked));
+
+        await set({ [key]: { last, history }, trackedAccounts: tracked });
+        if (store.history) await chrome.storage.local.remove("history");
         await set({
-            changes: JSON.stringify(changes),
-            followers: JSON.stringify(data.followers),
-            followings: JSON.stringify(data.followings),
-            dontFollowMeBack: JSON.stringify(data.dontFollowMeBack),
-            iDontFollowBack: JSON.stringify(data.iDontFollowBack),
-            warnings: JSON.stringify(data.warnings),
+            currentAccount: id,
+            meta: JSON.stringify(meta),
             stats: JSON.stringify(data.stats),
-            meta: JSON.stringify(data.meta),
             status: "done",
         });
     } catch (err) {

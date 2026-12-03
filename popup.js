@@ -3,8 +3,9 @@
 // closing this popup never stops it.
 
 const STALE_MS = 5 * 60 * 1000; // no progress for this long = the run was abandoned
+// per-run keys (older versions also stored the lists here; removing them cleans up)
 const RUN_KEYS = ["job", "status", "progress", "progressState", "heartbeat", "error", "warnings",
-    "stats", "meta", "changes", "followers", "followings", "dontFollowMeBack", "iDontFollowBack"];
+    "stats", "meta", "changes", "currentAccount", "followers", "followings", "dontFollowMeBack", "iDontFollowBack"];
 const PREF_KEYS = ["lastUsername", "hideVerified", "darkMode"];
 const isInstagram = (url) => /^https:\/\/www\.instagram\.com\//.test(url || "");
 const fmt = (n) => Number(n).toLocaleString("en-GB");
@@ -25,6 +26,21 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.documentElement.classList.toggle("dark", dark);
     if (prefs.lastUsername) $("username").value = prefs.lastUsername;
     $("verified-bool").checked = !!prefs.hideVerified;
+
+    // quick-pick chips for tracked accounts
+    const { trackedAccounts = [] } = await chrome.storage.local.get(["trackedAccounts"]);
+    const chips = $("trackedChips");
+    const markChips = () => Array.from(chips.children).forEach((c) =>
+        c.classList.toggle("on", c.dataset.username === $("username").value.trim().toLowerCase()));
+    for (const acc of trackedAccounts) {
+        const c = document.createElement("button");
+        c.type = "button";
+        c.dataset.username = acc.username;
+        c.textContent = "@" + acc.username + (acc.own ? " (you)" : "");
+        c.addEventListener("click", () => { $("username").value = acc.username; markChips(); });
+        chips.appendChild(c);
+    }
+    chips.hidden = trackedAccounts.length === 0;
 
     const isLive = (d) => d.status === "running" && Date.now() - (d.heartbeat || 0) < STALE_MS;
 
@@ -73,7 +89,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         $("runLabel").textContent = "Check followers";
     };
 
-    $("username").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/^@+/, "").trim(); });
+    $("username").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/^@+/, "").trim(); markChips(); });
 
     $("username-form").addEventListener("submit", async (e) => {
         e.preventDefault();

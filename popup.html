@@ -35,6 +35,9 @@
     .actions { display: flex; gap: 8px; }
     .actions .btn { flex: 1; }
 
+    .tracked { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; }
+    .tracked button { height: 26px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .tracked button:hover, .tracked button.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
     details { font-size: 12.5px; color: var(--muted); }
     details summary { cursor: pointer; font-weight: 600; color: var(--muted); list-style: none; }
     details summary::-webkit-details-marker { display: none; }
@@ -64,6 +67,7 @@
       <label class="field">Instagram username
         <div class="input"><span>@</span><input id="username" type="text" placeholder="yourusername" autocomplete="off" spellcheck="false" required></div>
       </label>
+      <div class="tracked" id="trackedChips" hidden></div>
       <label class="switch">Hide verified accounts
         <input type="checkbox" id="verified-bool">
       </label>
