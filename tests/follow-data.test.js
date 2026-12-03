@@ -120,5 +120,27 @@ test("warns when a list comes back shorter than the profile total", async () => 
     };
     const r = await fetchFollowData("emir", false, FAST);
     assert.strictEqual(r.warnings.length, 1);
-    assert.match(r.warnings[0], /Following: fetched 1 of 5/);
+    assert.match(r.warnings[0], /Following: got 1 unique of 5/);
+});
+
+test("recovers when page order shifts between requests (duplicates + skips)", async () => {
+    const all = ["a", "b", "c", "d", "e", "f"].map((n) => u(n));
+    let walk = 0;
+    global.fetch = async (url) => {
+        const p = new URL(url);
+        if (p.pathname === "/api/v1/users/web_profile_info/") return { ok: true, status: 200, json: async () => ({ data: { user: { id: "123" } } }) };
+        if (p.pathname === "/api/v1/users/123/info/") return { ok: true, status: 200, json: async () => ({ user: { follower_count: 0, following_count: 6 } }) };
+        if (p.pathname.endsWith("/followers/")) return { ok: true, status: 200, json: async () => ({ users: [] }) };
+        const start = Number(p.searchParams.get("max_id") || 0);
+        if (start === 0) walk++;
+        // first walk: order shifts after page 1, so "b" repeats and "e" is never served
+        const order = walk === 1 && start > 0 ? ["b", "a", "c", "b", "d", "f"] : ["a", "b", "c", "d", "e", "f"];
+        const page = order.slice(start, start + 2).map((n) => all.find((x) => x.username === n));
+        const next = start + 2 < 6 ? String(start + 2) : undefined;
+        return { ok: true, status: 200, json: async () => ({ users: page, next_max_id: next }) };
+    };
+    const r = await fetchFollowData("emir", false, FAST);
+    assert.strictEqual(r.followings.length, 6);
+    assert.ok(r.followings.some((x) => x.username === "e"));
+    assert.strictEqual(r.warnings.length, 0);
 });

@@ -5,7 +5,7 @@
 // Uses the private web endpoints instagram.com itself calls (2025+). The old GraphQL
 // query_hash endpoints and /web/search/topsearch/ were retired by Instagram.
 async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options) {
-    const opts = Object.assign({ pageDelayMs: 800, maxRetries: 4, pageSize: 50 }, options || {});
+    const opts = Object.assign({ pageDelayMs: 800, maxRetries: 4, pageSize: 50, maxPasses: 4 }, options || {});
     const IG_APP_ID = "936619743392459"; // public app id of instagram.com's web client
     const headers = { "X-IG-App-ID": IG_APP_ID, "X-Requested-With": "XMLHttpRequest" };
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -85,36 +85,47 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     };
 
     // 2. paginate a friendship list (followers or following) via max_id cursors
-    const fetchList = async (kind) => {
-        const out = [];
-        const seen = new Set();
-        let fetched = 0, pages = 0, maxId = null;
-        do {
-            let url = "https://www.instagram.com/api/v1/friendships/" + userId + "/" + kind + "/?count=" + opts.pageSize;
-            if (maxId) url += "&max_id=" + encodeURIComponent(maxId);
-            const json = await getJson(url);
-            pages++;
-            for (const u of json.users || []) {
-                if (seen.has(u.username)) continue; // pages can overlap
-                seen.add(u.username);
-                fetched++;
-                if (removeVerifiedAccounts && u.is_verified) continue;
-                out.push({ username: u.username, full_name: u.full_name || "" });
-            }
-            maxId = json.next_max_id || null;
-            if (maxId) await sleep(opts.pageDelayMs); // be gentle: avoid action blocks
-        } while (maxId && pages < 1000);
-        return { list: out, fetched, pages };
+    // Instagram's list order can shift between page requests, so one pass may return
+    // duplicates and skip others while still adding up to the right total. We keep a
+    // union of unique accounts and re-walk the list until it reaches the profile total.
+    const fetchList = async (kind, want) => {
+        const byName = new Map();
+        let pages = 0, passes = 0;
+        while (passes < opts.maxPasses) {
+            passes++;
+            const before = byName.size;
+            let maxId = null;
+            do {
+                let url = "https://www.instagram.com/api/v1/friendships/" + userId + "/" + kind + "/?count=" + opts.pageSize;
+                if (maxId) url += "&max_id=" + encodeURIComponent(maxId);
+                const json = await getJson(url);
+                pages++;
+                for (const u of json.users || []) {
+                    if (!byName.has(u.username)) byName.set(u.username, u);
+                }
+                maxId = json.next_max_id || null;
+                if (maxId) await sleep(opts.pageDelayMs); // be gentle: avoid action blocks
+            } while (maxId && pages < 2000);
+            const complete = typeof want === "number" ? byName.size >= want : true;
+            if (complete || byName.size === before) break; // done, or a pass found nothing new
+            console.log("[Follower Checker] " + kind + " pass " + passes + ": " + byName.size + "/" + want + " unique, re-walking");
+        }
+        const list = [];
+        for (const u of byName.values()) {
+            if (removeVerifiedAccounts && u.is_verified) continue;
+            list.push({ username: u.username, full_name: u.full_name || "" });
+        }
+        return { list, fetched: byName.size, pages, passes };
     };
 
-    const fr = await fetchList("followers");
-    const fg = await fetchList("following");
+    const fr = await fetchList("followers", expected.followers);
+    const fg = await fetchList("following", expected.following);
     const followers = fr.list, followings = fg.list;
 
     const warnings = [];
     const check = (label, got, want, pages) => {
         if (typeof want === "number" && got < want) {
-            warnings.push(label + ": fetched " + got + " of " + want + " (" + pages + " pages). The list is incomplete, so the comparison lists will be wrong.");
+            warnings.push(label + ": got " + got + " unique of " + want + " after " + pages + " pages. Some accounts may be misplaced; try running again.");
         }
     };
     check("Followers", fr.fetched, expected.followers, fr.pages);
