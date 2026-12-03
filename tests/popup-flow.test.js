@@ -118,7 +118,9 @@ test("results tab opens immediately, shows progress, then renders when the job f
     assert.deepStrictEqual(rowText(results, "iDontFollowBack-list"), ["a - A"]);
     assert.strictEqual(results.els["followers-count"].textContent, "(2)");
     assert.ok(!results.els.warnBox || results.els.warnBox.style.display !== "block");
-    assert.deepStrictEqual(Object.keys(storage.store), []); // cleared after rendering
+    // a second results tab opened later shows the same results
+    const again = openResults(storage);
+    assert.deepStrictEqual(rowText(again, "iDontFollowBack-list"), ["a - A"]);
 });
 
 test("job finishes and saves results even if the popup is gone", async () => {
@@ -157,4 +159,40 @@ test("API failure is shown as an error, not empty lists", async () => {
 test("results page opened with nothing stored explains what to do", () => {
     const results = openResults(fakeStorage());
     assert.match(results.els.errorBox.textContent, /No results yet/);
+});
+
+test("pressing Check while a run is live does not restart or wipe it", async () => {
+    let release; const gate = new Promise((r) => (release = r));
+    const run = await runPopup({ tabUrl: "https://www.instagram.com/", fetchImpl: async (url) => { await gate; return okFetch(url); } });
+    const before = { ...run.storage.store };
+    // simulate a second popup submit against the same storage
+    const doc = fakeDocument();
+    doc.getElementById("username").value = "someoneelse";
+    const created = [];
+    const chrome = { ...run.chrome, tabs: { query: async () => [{ id: 7, url: "https://www.instagram.com/" }], create: (o) => created.push(o.url) } };
+    let injected = false;
+    chrome.scripting = { executeScript: async () => { injected = true; return [{}]; } };
+    vm.runInNewContext(read("content.js"), { document: doc, chrome, console, Date });
+    await doc.getElementById("username-form").dispatch("submit");
+    assert.strictEqual(injected, false);
+    assert.deepStrictEqual(created, ["chrome-extension://x/results.html"]);
+    assert.deepStrictEqual(run.storage.store.job, before.job);
+    release();
+    await Promise.all(run.jobs);
+    assert.strictEqual(run.storage.store.status, "done");
+});
+
+test("popup shows progress instead of the form while a run is live, and the form if stale", () => {
+    for (const [heartbeat, live] of [[Date.now(), true], [Date.now() - 10 * 60 * 1000, false]]) {
+        const storage = fakeStorage();
+        storage.local.set({ status: "running", progress: "Fetching Following... 650 / 1298", heartbeat });
+        const doc = fakeDocument();
+        doc.querySelector = () => fakeElement();
+        const chrome = { storage: { local: storage.local, onChanged: storage.onChanged }, tabs: { create() {} }, runtime: { getURL: (p) => p } };
+        vm.runInNewContext(read("popup.js"), { document: doc, chrome, Date, console });
+        doc.fire("DOMContentLoaded");
+        assert.strictEqual(doc.els.runningBox.style.display, live ? "block" : "none");
+        assert.strictEqual(doc.els["username-form"].style.display, live ? "none" : "block");
+        if (live) assert.match(doc.els.runningText.textContent, /650 \/ 1298/);
+    }
 });

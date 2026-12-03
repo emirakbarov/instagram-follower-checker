@@ -10,7 +10,7 @@
         const { job } = await chrome.storage.local.get("job");
         if (!job) return;
         const data = await fetchFollowData(job.username, job.removeVerified, {
-            onProgress: (msg) => set({ progress: msg }),
+            onProgress: (msg) => set({ progress: msg, heartbeat: Date.now() }),
         });
         await set({
             followers: JSON.stringify(data.followers),

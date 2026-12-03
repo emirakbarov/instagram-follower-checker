@@ -9,9 +9,16 @@ document.getElementById("username-form").addEventListener("submit", async (e) =>
     const username = document.getElementById("username").value;
     const removeVerified = document.getElementById("verified-bool").checked;
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const openResults = () => chrome.tabs.create({ url: chrome.runtime.getURL("results.html") });
+
+    // never start a second run on top of a live one: just show its progress
+    const cur = await chrome.storage.local.get(["status", "heartbeat"]);
+    if (cur.status === "running" && Date.now() - (cur.heartbeat || 0) < 5 * 60 * 1000) {
+        openResults();
+        return;
+    }
 
     await chrome.storage.local.clear();
-    const openResults = () => chrome.tabs.create({ url: chrome.runtime.getURL("results.html") });
 
     if (!tab || !tab.url || !/^https:\/\/www\.instagram\.com\//.test(tab.url)) {
         await chrome.storage.local.set({ status: "error", error: "Open instagram.com (logged in) in the current tab, then click the extension again." });
@@ -19,7 +26,7 @@ document.getElementById("username-form").addEventListener("submit", async (e) =>
         return;
     }
 
-    await chrome.storage.local.set({ job: { username, removeVerified }, status: "running", progress: "Starting..." });
+    await chrome.storage.local.set({ job: { username, removeVerified }, status: "running", progress: "Starting...", heartbeat: Date.now() });
     try {
         // follow-data.js defines fetchFollowData; run-job.js starts it and returns at once
         await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["follow-data.js", "run-job.js"] });

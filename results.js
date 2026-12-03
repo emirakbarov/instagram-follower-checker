@@ -59,8 +59,7 @@ document.addEventListener("DOMContentLoaded", () => {
       renderList(key + "-list", items);
       document.getElementById(key + "-count").textContent = `(${items.length})`;
     }
-    // clear only after reading, so nothing lingers in storage
-    chrome.storage.local.clear();
+    // results stay in storage so any results tab can show them; the next run clears them
   };
 
   chrome.storage.local.get(KEYS, render);
