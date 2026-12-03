@@ -86,7 +86,8 @@ test("rate-limited lookup: no retry hammering, falls back to logged-in account",
     });
     const r = await fetchFollowData("emir", false, FAST);
     assert.deepStrictEqual(names(r.iDontFollowBack), ["a"]);
-    assert.match(r.warnings[0], /logged in as/);
+    assert.deepStrictEqual(r.warnings, []);       // no scary warning
+    assert.strictEqual(r.meta.confirmed, false); // the UI says "Your account" instead
     const lookups = calls.filter((c) => !c.url.includes("/friendships/"));
     assert.strictEqual(lookups.length, 2); // one try each, no retries
 });

@@ -15,7 +15,8 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
         pageSize: 200,          // ask for big pages; Instagram caps it to whatever it allows
         fallbackPageSize: 50,   // used if Instagram rejects the big page size
         maxPasses: 4,
-        onProgress: () => {},
+        onProgress: () => {},   // (text, state) -> state = { note, followers, following }
+        shouldStop: () => false, // checked before every page; true = abandon the run
         cookie: typeof document !== "undefined" ? document.cookie : "",
     }, options || {});
 
@@ -26,12 +27,15 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     const pathOf = (url) => { try { return new URL(url).pathname; } catch (e) { return url; } };
     // Progress = an optional note line + one line per list (both lists run at once).
     const lines = { note: "", followers: "", following: "" };
+    const state = { note: "", followers: null, following: null };
     const emit = () => {
         const text = [lines.note, lines.followers, lines.following].filter(Boolean).join("\n");
-        try { opts.onProgress(text); } catch (e) { /* ignore */ }
+        try { opts.onProgress(text, JSON.parse(JSON.stringify(state))); } catch (e) { /* ignore */ }
     };
-    const progress = (msg) => { lines.note = msg; emit(); };
-    const listProgress = (kind, msg) => { lines[kind] = msg; emit(); };
+    const progress = (msg) => { lines.note = msg; state.note = msg; emit(); };
+    const listProgress = (kind, msg, s) => { lines[kind] = msg; state[kind] = s; emit(); };
+    const CANCELLED = "__cancelled__";
+    const checkStop = () => { if (opts.shouldStop()) throw new Error(CANCELLED); };
 
     class HttpError extends Error {
         constructor(status, url) {
@@ -107,9 +111,10 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
 
     // c) both lookups failed but we know who's logged in: assume it's you, but only
     //    if (a) didn't positively say the logged-in account is someone else
+    let confirmed = !!userId;
     if (!userId && !su) {
-        userId = cookieId;
-        warnings.push("Couldn't confirm @" + username + " (" + notes.join(" | ") + "), so this ran on the account you're logged in as.");
+        userId = cookieId; // almost always you: the lookup was just rate-limited
+        console.log("[Follower Checker] couldn't confirm @" + username + ", using the logged-in account:", notes);
     }
 
     if (!userId) {
@@ -124,6 +129,7 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     // reshuffle between pages, so one pass is usually enough. (Instagram only allows
     // this sort on your own account; other lists use the default order.)
     const ownAccount = userId === cookieId;
+    const hidden = {};
     const fetchList = async (kind, label, want) => {
         const byName = new Map();
         let size = opts.pageSize;
@@ -144,6 +150,7 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
             do {
                 let json;
                 try {
+                    checkStop();
                     // on HTTP 400, drop the optional extras one at a time and retry this page
                     for (;;) {
                         try { json = await getJson(pageUrl(maxId), opts.rateLimitWaitsMs); break; }
@@ -164,8 +171,9 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
                     if (byName.has(u.username)) dupes++;
                     else byName.set(u.username, u);
                 }
-                if (lines.note.startsWith("Instagram asked")) lines.note = ""; // recovered
-                listProgress(kind, label + ": " + byName.size + (typeof want === "number" ? " / " + want : "") + (passes > 1 ? " (pass " + passes + ")" : ""));
+                if (lines.note.startsWith("Instagram asked")) { lines.note = ""; state.note = ""; } // recovered
+                listProgress(kind, label + ": " + byName.size + (typeof want === "number" ? " / " + want : "") + (passes > 1 ? " (pass " + passes + ")" : ""),
+                    { n: byName.size, total: typeof want === "number" ? want : null, pass: passes, done: false });
                 maxId = json.next_max_id || null;
                 if (maxId) await sleep(jitter(opts.pageDelayMs));
             } while (maxId && pages < 2000);
@@ -181,15 +189,17 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
             await sleep(jitter(opts.pageDelayMs));
         }
         stats.lists[kind] = { unique: byName.size, pages, passes, pageSize: size, sorted, dupesByPass, perPage: Math.round(firstPassCount / Math.max(firstPassPages, 1)) };
-        listProgress(kind, label + ": " + byName.size + (typeof want === "number" ? " / " + want : "") + " ✓ done");
+        listProgress(kind, label + ": " + byName.size + (typeof want === "number" ? " / " + want : "") + " ✓ done",
+            { n: byName.size, total: typeof want === "number" ? want : null, pass: passes, done: true });
         // short of the total AND still seeing repeats = order kept shifting; worth a warning.
         // short with no repeats = deactivated/hidden accounts Instagram counts but never lists.
         if (typeof want === "number" && byName.size < want && dupesByPass.at(-1) > 0) {
             warnings.push(label + ": found " + byName.size + " of " + want + " accounts. Instagram didn't return the rest, so a few people may be in the wrong list.");
         }
         const list = [];
+        hidden[kind] = 0;
         for (const u of byName.values()) {
-            if (removeVerifiedAccounts && u.is_verified) continue;
+            if (removeVerifiedAccounts && u.is_verified) { hidden[kind]++; continue; }
             list.push({ username: u.username, full_name: u.full_name || "" });
         }
         return list;
@@ -210,7 +220,13 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
 
     stats.seconds = Math.round((Date.now() - startedAt) / 1000);
     console.log("[Follower Checker] stats", stats);
-    return { followers, followings, dontFollowMeBack, iDontFollowBack, warnings, stats };
+    const meta = {
+        username,
+        confirmed,
+        hiddenVerified: removeVerifiedAccounts ? hidden : null,
+        finishedAt: Date.now(),
+    };
+    return { followers, followings, dontFollowMeBack, iDontFollowBack, warnings, stats, meta };
 }
 
 if (typeof module !== "undefined") module.exports = { fetchFollowData };
