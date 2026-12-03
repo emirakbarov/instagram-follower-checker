@@ -11,33 +11,70 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     // GET with retry + exponential backoff on rate limits (429) and transient 5xx errors.
+    const pathOf = (url) => { try { return new URL(url).pathname; } catch (e) { return url; } };
+
     const getJson = async (url) => {
         for (let attempt = 0; ; attempt++) {
             const res = await fetch(url, { credentials: "include", headers });
             if (res.ok) return res.json();
             const retryable = res.status === 429 || res.status >= 500;
             if (!retryable || attempt >= opts.maxRetries) {
+                const where = " [" + pathOf(url) + "]";
                 if (res.status === 401 || res.status === 403) {
-                    throw new Error("Instagram refused the request (" + res.status + "). Make sure you're logged in on instagram.com in this tab.");
+                    throw new Error("Instagram refused the request (HTTP " + res.status + "). Make sure you're logged in on instagram.com in this tab." + where);
                 }
-                if (res.status === 404) throw new Error("User not found.");
-                if (res.status === 429) throw new Error("Instagram is rate-limiting you. Wait a few minutes and try again.");
-                throw new Error("Instagram returned HTTP " + res.status + ".");
+                if (res.status === 429) throw new Error("Instagram is rate-limiting you. Wait a few minutes and try again." + where);
+                const err = new Error("Instagram returned HTTP " + res.status + where);
+                err.status = res.status;
+                throw err;
             }
             await sleep(opts.pageDelayMs * Math.pow(2, attempt + 1));
         }
+    };
+
+    // Same as getJson but returns null instead of throwing (for lookup fallbacks).
+    const tryJson = async (url, notes) => {
+        try { return await getJson(url); } catch (e) { notes.push(e.message); return null; }
+    };
+
+    // username -> numeric id, trying several routes because Instagram changes these often
+    const lookupUserId = async (name) => {
+        const notes = [];
+
+        // a) profile info (what instagram.com profile pages use)
+        const profile = await tryJson(
+            "https://www.instagram.com/api/v1/users/web_profile_info/?username=" + encodeURIComponent(name), notes);
+        const p = profile && profile.data && profile.data.user;
+        if (p && p.id) return String(p.id);
+
+        // b) your own account: the ds_user_id cookie holds the logged-in user's id;
+        //    confirm it belongs to the username that was typed
+        const cookie = typeof document !== "undefined" ? document.cookie : "";
+        const m = /(?:^|;\s*)ds_user_id=(\d+)/.exec(cookie || "");
+        if (m) {
+            const info = await tryJson("https://www.instagram.com/api/v1/users/" + m[1] + "/info/", notes);
+            const iu = info && info.user;
+            if (iu && String(iu.username).toLowerCase() === name) return m[1];
+            if (!iu) return m[1]; // can't confirm, but it's the logged-in account; best effort
+            notes.push("logged-in account is @" + iu.username);
+        } else {
+            notes.push("no ds_user_id cookie (not logged in?)");
+        }
+
+        // c) web search
+        const search = await tryJson(
+            "https://www.instagram.com/web/search/topsearch/?context=blended&query=" + encodeURIComponent(name), notes);
+        const hit = search && (search.users || []).map((x) => x.user).find((x) => x && String(x.username).toLowerCase() === name);
+        if (hit && hit.pk) return String(hit.pk);
+
+        throw new Error("Couldn't find user \"" + name + "\". Details: " + notes.join(" | "));
     };
 
     const username = String(inputtedUsername || "").trim().replace(/^@/, "").toLowerCase();
     if (!username) throw new Error("Please enter a username.");
 
     // 1. username -> numeric user id
-    const profile = await getJson(
-        "https://www.instagram.com/api/v1/users/web_profile_info/?username=" + encodeURIComponent(username)
-    );
-    const user = profile && profile.data && profile.data.user;
-    if (!user || !user.id) throw new Error("Couldn't find user \"" + username + "\".");
-    const userId = user.id;
+    const userId = await lookupUserId(username);
 
     // 2. paginate a friendship list (followers or following) via max_id cursors
     const fetchList = async (kind) => {

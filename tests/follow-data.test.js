@@ -87,7 +87,24 @@ test("gives a clear error when not logged in", async () => {
 
 test("gives a clear error for an unknown user", async () => {
     mockInstagram({ followers: [], following: [] });
-    await assert.rejects(fetchFollowData("nobody", false, FAST), /not found/i);
+    await assert.rejects(fetchFollowData("nobody", false, FAST), /Couldn't find user "nobody".*web_profile_info/);
+});
+
+test("falls back to the ds_user_id cookie when profile lookup 404s", async () => {
+    const calls = mockInstagram({
+        followers: [u("a")], following: [],
+        failures: { "/api/v1/users/web_profile_info/": { status: 404, remaining: 1 } },
+    });
+    const realFetch = global.fetch;
+    global.fetch = async (url, init) => {
+        if (new URL(url).pathname === "/api/v1/users/123/info/") return { ok: true, status: 200, json: async () => ({ user: { username: "emir" } }) };
+        return realFetch(url, init);
+    };
+    global.document = { cookie: "csrftoken=x; ds_user_id=123; other=1" };
+    try {
+        const r = await fetchFollowData("emir", false, FAST);
+        assert.deepStrictEqual(r.iDontFollowBack.map((x) => x.username), ["a"]);
+    } finally { delete global.document; }
 });
 
 test("rejects empty input", async () => {
