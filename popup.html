@@ -1,118 +1,115 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Instagram Follower Checker</title>
-    <style>
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background-color: #f9fafb;
-            color: #333;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-            margin: 0;
-        }
-        .container {
-            background-color: white;
-            padding: 2rem;
-            border-radius: 12px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-            width: 300px;
-        }
-        h2 {
-            text-align: center;
-            margin-bottom: 1.5rem;
-        }
-        label {
-            display: block;
-            margin-bottom: 1rem;
-        }
-        input[type="text"], input[type="checkbox"] {
-            margin-top: 0.5rem;
-        }
-        button {
-            width: 100%;
-            padding: 0.6rem;
-            background-color: #4f46e5;
-            color: white;
-            border: none;
-            border-radius: 8px;
-            font-size: 1rem;
-            cursor: pointer;
-            transition: background-color 0.3s;
-        }
-        button:hover {
-            background-color: #4338ca;
-        }
-        .spinner {
-            display: none;
-            margin: 1rem auto;
-            width: 32px;
-            height: 32px;
-            border: 4px solid #ccc;
-            border-top: 4px solid #4f46e5;
-            border-radius: 50%;
-            animation: spin 1s linear infinite;
-        }
-        .note {
-            font-size: 0.85rem;
-            text-align: center;
-            color: #6b7280;
-            margin-top: 0.5rem;
-        }
-        @keyframes spin {
-            to { transform: rotate(360deg); }
-        }
-        .howToContainer {
-            max-width: 400px;
-            margin: auto;
-            background: white;
-            padding: 1.5rem;
-            border-radius: 12px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-            display: none;
-            position: absolute;
-            z-index: 10;
-        }
-        p {
-            margin-bottom: 1rem;
-            line-height: 1.6;
-        }
+  <meta charset="UTF-8">
+  <title>Instagram Follower Checker</title>
+  <link rel="stylesheet" href="ui.css">
+  <style>
+    body { width: 340px; }
+    .wrap { padding: 16px; display: grid; gap: 14px; }
+    header { display: flex; align-items: center; gap: 10px; }
+    header img { width: 32px; height: 32px; border-radius: 8px; }
+    header h1 { font-size: 15px; margin: 0; line-height: 1.2; }
+    header p { margin: 0; font-size: 12px; color: var(--muted); }
 
-    </style>
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); display: grid; gap: 12px; }
+
+    label.field { display: grid; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .input { display: flex; align-items: center; height: 40px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 0 12px; transition: border-color .15s, box-shadow .15s; }
+    .input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .input span { color: var(--faint); margin-right: 2px; }
+    .input input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); font-size: 14px; }
+
+    .switch { display: flex; align-items: center; justify-content: space-between; font-size: 13px; cursor: pointer; }
+    .switch input { appearance: none; width: 34px; height: 20px; border-radius: 99px; background: var(--border); position: relative; cursor: pointer; transition: background .15s; margin: 0; }
+    .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+    .switch input:checked { background: var(--accent); }
+    .switch input:checked::after { transform: translateX(14px); }
+
+    .spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255,255,255,.45); border-top-color: #fff; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .status-title { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .35; } }
+    .actions { display: flex; gap: 8px; }
+    .actions .btn { flex: 1; }
+
+    details { font-size: 12.5px; color: var(--muted); }
+    details summary { cursor: pointer; font-weight: 600; color: var(--muted); list-style: none; }
+    details summary::-webkit-details-marker { display: none; }
+    details summary::before { content: "▸ "; }
+    details[open] summary::before { content: "▾ "; }
+    details ol { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+  </style>
 </head>
 <body>
-    <div class="container">
-        <h2>Instagram Checker</h2>
-        <form id="username-form">
-            <label>
-                Username:
-                <input id="username" name="username" type="text" required>
-            </label>
-            <label>
-                <input type="checkbox" name="verified-bool" id="verified-bool">
-                Remove verified accounts?
-            </label>
-            <button type="submit" id="run">Check</button>
-            <div class="spinner" id="loadingSpinner"></div>
-            <div class="note" id="loadingNote">⏳ This may take up to a minute depending on your follower count.</div>
-        </form>
-        <p style="text-align:center; font-size:0.85rem; margin-top:1rem;">
-            <a href="#" id="howToLink">How to use?</a>
-        </p>
-    </div>
-    <div class="howToContainer">
-        <h2>How to Use</h2>
-        <p>To use the extension, make sure you're signed in to Instagram and have an Instagram tab open.</p>
-        <p>Enter your username and click the "Check" button. The extension will start collecting data.</p>
-        <p><strong>Important:</strong> Do not leave the page or close the extension while it runs. It may take up to a minute depending on how many followers you have.</p>
-        <button id="closeBtn">Got it!</button>
+  <div class="wrap">
+    <header>
+      <img src="icons/icon48.png" alt="">
+      <div>
+        <h1>Follower Checker</h1>
+        <p>See who doesn't follow you back</p>
+      </div>
+    </header>
+
+    <!-- not on instagram.com -->
+    <div class="card" id="notInstagram" hidden>
+      <div class="notice notice-warn">Open instagram.com and log in, then click the extension again.</div>
+      <button class="btn btn-primary btn-block" id="openInstagramBtn" type="button">Open Instagram</button>
     </div>
 
-    <script src="popup.js"></script>
-    <script src="content.js"></script>
+    <!-- start a check -->
+    <form class="card" id="username-form" hidden>
+      <label class="field">Instagram username
+        <div class="input"><span>@</span><input id="username" type="text" placeholder="yourusername" autocomplete="off" spellcheck="false" required></div>
+      </label>
+      <label class="switch">Hide verified accounts
+        <input type="checkbox" id="verified-bool">
+      </label>
+      <button class="btn btn-primary btn-block" type="submit" id="run">
+        <span class="spinner" id="loadingSpinner" hidden></span><span id="runLabel">Check followers</span>
+      </button>
+    </form>
+
+    <!-- a check is running -->
+    <div class="card" id="runningBox" hidden>
+      <div class="status-title"><span class="dot"></span><span id="runningTitle">Checking…</span></div>
+      <div class="progress-row">
+        <div class="progress-head"><span class="label">Followers</span><span class="value" id="p-followers-value">Waiting…</span></div>
+        <div class="bar indeterminate" id="p-followers-bar"><span></span></div>
+      </div>
+      <div class="progress-row">
+        <div class="progress-head"><span class="label">Following</span><span class="value" id="p-following-value">Waiting…</span></div>
+        <div class="bar indeterminate" id="p-following-bar"><span></span></div>
+      </div>
+      <div class="notice notice-warn" id="runningNote" hidden></div>
+      <p class="faint" style="margin:0; font-size:12px;">You can close this popup. Keep the Instagram tab open; it runs fastest if you stay on it.</p>
+      <div class="actions">
+        <button class="btn btn-ghost" type="button" id="cancelBtn">Cancel</button>
+        <button class="btn btn-primary" type="button" id="openResultsBtn">View results</button>
+      </div>
+    </div>
+
+    <!-- last check finished -->
+    <div class="card" id="doneBox" hidden>
+      <div class="status-title" id="doneTitle">Last check</div>
+      <div class="actions">
+        <button class="btn btn-ghost" type="button" id="newCheckBtn">New check</button>
+        <button class="btn btn-primary" type="button" id="viewLastBtn">View results</button>
+      </div>
+    </div>
+
+    <details>
+      <summary>How it works</summary>
+      <ol>
+        <li>Log in at instagram.com in this tab.</li>
+        <li>Enter your username and press <b>Check followers</b>.</li>
+        <li>Results open in a new tab when it's done, usually under a minute.</li>
+      </ol>
+      <p style="margin:8px 0 0;">Everything runs in your browser using your own Instagram session. Nothing is sent anywhere else. Avoid running it many times in a row, or Instagram may slow you down for a while.</p>
+    </details>
+  </div>
+  <script src="popup.js"></script>
 </body>
 </html>
