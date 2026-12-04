@@ -38,7 +38,7 @@
     .toolbar { display: flex; gap: 10px; align-items: center; padding: 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
     .search { flex: 1; min-width: 200px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
     .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: var(--surface); }
-    .search input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); }
+    .search input { flex: 1; min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); }
     .search svg { color: var(--faint); flex: none; }
     #showing { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 
