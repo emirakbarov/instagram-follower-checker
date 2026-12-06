@@ -133,7 +133,19 @@ test("full run: progress in popup + results, then lists, counts, clickable rows,
     assert.deepStrictEqual(rows(results, "dontFollowMeBack"), ["celeb", "c"]);
     assert.strictEqual(results.els["iDontFollowBack-count"].textContent, "2");
     assert.strictEqual(results.els.showing.textContent, "2 accounts");
+    // nobody is marked as "you" yet: neutral labels, plus a suggestion for the logged-in account
+    assert.strictEqual(results.els.listTitle.textContent, "Don't follow @emir back");
+    assert.strictEqual(results.els.meBtn.textContent, "Is this you? Mark as me");
+    assert.ok(results.els.meBtn.classList.contains("suggest"));
+    await results.els.meBtn.dispatch("click");
+    await tick();
+    assert.strictEqual(b.storage.store.meAccount, "1");
     assert.strictEqual(results.els.listTitle.textContent, "Don't follow you back");
+    assert.strictEqual(results.els.meBtn.textContent, "This is you \u00b7 undo");
+    await results.els.meBtn.dispatch("click");               // undo
+    await tick();
+    assert.strictEqual(b.storage.store.meAccount, undefined);
+    assert.strictEqual(results.els.listTitle.textContent, "Don't follow @emir back");
     const link = results.els["dontFollowMeBack-list"].children[0].children[0];
     assert.strictEqual(link.className, "row");
     assert.strictEqual(link.href, "https://www.instagram.com/celeb/");
@@ -170,7 +182,7 @@ test("hiding verified accounts is explained on the results page", async () => {
     const results = await openResults(b);
     assert.deepStrictEqual(rows(results, "dontFollowMeBack"), ["c"]);
     assert.strictEqual(results.els.infoLine.hidden, false);
-    assert.match(results.els.infoLine.textContent, /Verified accounts hidden: 1 you follow, 0 following you/);
+    assert.match(results.els.infoLine.textContent, /Verified accounts hidden: 1 they follow, 0 following them/);
 });
 
 test("rate-limited lookup: no scary warning, just 'Your account'", async () => {
@@ -313,12 +325,12 @@ test("history: first check saves a baseline; second shows who followed and unfol
     assert.strictEqual(results.els.historyNote.hidden, true);
     assert.strictEqual(results.els["newFollowers-count"].textContent, "+1");
     assert.strictEqual(results.els["lostFollowers-count"].textContent, "−1");
-    assert.match(results.els.changesNote.textContent, /you followed 1/);
+    assert.match(results.els.changesNote.textContent, /@emir followed 1/);
     // still opens on "Don't follow you back"; the changes are one click away
     assert.ok(results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "dontFollowMeBack").classList.contains("active"));
     await results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "lostFollowers").dispatch("click");
     assert.deepStrictEqual(rows(results, "lostFollowers"), ["b"]);
-    assert.strictEqual(results.els.listTitle.textContent, "Unfollowed you");
+    assert.strictEqual(results.els.listTitle.textContent, "Unfollowed @emir");
     assert.strictEqual(results.els.showing.textContent, "1 account");
     await results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "newFollowers").dispatch("click");
     assert.deepStrictEqual(rows(results, "newFollowers"), ["d"]);
@@ -378,13 +390,14 @@ const twoAccounts = (mine, friend) => async (url) => {
 const chipNames = (doc) => doc.els.accountBar.children.filter((c) => c.dataset && c.dataset.account).map((c) => c.children[0].children[0].textContent);
 const chip = (doc, name) => doc.els.accountBar.children.find((c) => c.dataset && c.dataset.account && c.children[0].children[0].textContent === name);
 
-test("multi-account: each checked account is tracked separately; you're always first", async () => {
+test("multi-account: each checked account is tracked separately, most recent first", async () => {
     const mine = { followers: ["a", "b"], following: ["a"] }, friend = { followers: ["f1"], following: ["f1", "f2"] };
     const b = makeBrowser({ fetchImpl: twoAccounts(mine, friend) });
     await runCheck(b);
     const results = await runCheck(b, { username: "friend" });
-    assert.deepStrictEqual(chipNames(results), ["@emir", "@friend"]);
+    assert.deepStrictEqual(chipNames(results), ["@friend", "@emir"]);
     assert.ok(chip(results, "@friend").classList.contains("active")); // shows the one just checked
+    assert.strictEqual(results.els.meBtn.textContent, "This is me"); // not the logged-in account: no nudge
     assert.match(results.els.accountLine.textContent, /^@friend · checked/);
     assert.strictEqual(results.els["k-dontFollowMeBack"].textContent, "Don't follow @friend back");
     assert.deepStrictEqual(rows(results, "dontFollowMeBack"), ["f2"]);
@@ -394,7 +407,7 @@ test("multi-account: each checked account is tracked separately; you're always f
     assert.strictEqual(b.storage.store["acct:999"].history.points.length, 1);
 });
 
-test("multi-account: clicking an account switches the whole page to it", async () => {
+test("multi-account: clicking an account switches the whole page; marking 'me' moves it first", async () => {
     const mine = { followers: ["a", "b"], following: ["a", "x"] }, friend = { followers: ["f1"], following: ["f1", "f2"] };
     const b = makeBrowser({ fetchImpl: twoAccounts(mine, friend) });
     await runCheck(b);
@@ -402,10 +415,37 @@ test("multi-account: clicking an account switches the whole page to it", async (
     await chip(results, "@emir").children[0].dispatch("click");
     await tick();
     assert.ok(chip(results, "@emir").classList.contains("active"));
-    assert.strictEqual(results.els["k-dontFollowMeBack"].textContent, "Don't follow you back");
     assert.deepStrictEqual(rows(results, "dontFollowMeBack"), ["x"]);
     assert.strictEqual(results.els["followers-count"].textContent, "2");
     assert.match(results.els.accountLine.textContent, /^@emir · checked/);
+    // mark @emir as me: "you" wording, badge, and first in the row
+    await results.els.meBtn.dispatch("click");
+    await tick();
+    assert.strictEqual(results.els["k-dontFollowMeBack"].textContent, "Don't follow you back");
+    assert.deepStrictEqual(chipNames(results), ["@emir", "@friend"]);
+    assert.strictEqual(chip(results, "@emir").children[0].children[1].textContent, "You");
+    // a friend can be marked instead: only one "me" at a time
+    await chip(results, "@friend").children[0].dispatch("click");
+    await tick();
+    await results.els.meBtn.dispatch("click");
+    await tick();
+    assert.strictEqual(b.storage.store.meAccount, "999");
+    assert.deepStrictEqual(chipNames(results), ["@friend", "@emir"]);
+    assert.strictEqual(results.els["k-dontFollowMeBack"].textContent, "Don't follow you back");
+});
+
+test("multi-account: removing the account marked as me clears the mark", async () => {
+    const b = makeBrowser({ fetchImpl: twoAccounts({ followers: ["a"], following: [] }, { followers: ["f1"], following: [] }) });
+    await runCheck(b);
+    const results = await runCheck(b, { username: "friend" });
+    await chip(results, "@emir").children[0].dispatch("click");
+    await tick();
+    await results.els.meBtn.dispatch("click");
+    await tick();
+    await chip(results, "@emir").children[1].dispatch("click");
+    await tick();
+    assert.strictEqual(b.storage.store.meAccount, undefined);
+    assert.deepStrictEqual(chipNames(results), ["@friend"]);
 });
 
 test("multi-account: each account gets its own 'since the last check'", async () => {
@@ -445,11 +485,12 @@ test("multi-account: the popup offers tracked accounts as one-click picks", asyn
     const b = makeBrowser({ fetchImpl: twoAccounts({ followers: ["a"], following: [] }, { followers: [], following: [] }) });
     await runCheck(b);
     await runCheck(b, { username: "friend" });
+    b.storage.store.meAccount = "1";
     const popup = await openPopup(b);
     await popup.els.newCheckBtn.dispatch("click");
     const picks = popup.els.trackedChips.children;
     assert.strictEqual(popup.els.trackedChips.hidden, false);
-    assert.deepStrictEqual(picks.map((c) => c.textContent), ["@emir (you)", "@friend"]);
+    assert.deepStrictEqual(picks.map((c) => c.textContent), ["@emir (you)", "@friend"]); // "me" first
     await picks[1].dispatch("click");
     assert.strictEqual(popup.els.username.value, "friend");
     assert.ok(picks[1].classList.contains("on"));

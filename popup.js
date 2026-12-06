@@ -28,7 +28,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     $("verified-bool").checked = !!prefs.hideVerified;
 
     // quick-pick chips for tracked accounts
-    const { trackedAccounts = [] } = await chrome.storage.local.get(["trackedAccounts"]);
+    const { trackedAccounts = [], meAccount } = await chrome.storage.local.get(["trackedAccounts", "meAccount"]);
+    trackedAccounts.sort((a, b) => ((b.id === meAccount) - (a.id === meAccount)) || (b.lastChecked - a.lastChecked));
     const chips = $("trackedChips");
     const markChips = () => Array.from(chips.children).forEach((c) =>
         c.classList.toggle("on", c.dataset.username === $("username").value.trim().toLowerCase()));
@@ -36,7 +37,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         const c = document.createElement("button");
         c.type = "button";
         c.dataset.username = acc.username;
-        c.textContent = "@" + acc.username + (acc.own ? " (you)" : "");
+        c.textContent = "@" + acc.username + (acc.id === meAccount ? " (you)" : "");
         c.addEventListener("click", () => { $("username").value = acc.username; markChips(); });
         chips.appendChild(c);
     }

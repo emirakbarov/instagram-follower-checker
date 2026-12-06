@@ -13,6 +13,8 @@
     .topbar h1 { font-size: 20px; margin: 0; line-height: 1.2; }
     .topbar p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
     .topbar .spacer { flex: 1; }
+    .me-btn { font-size: 12.5px; margin-left: 6px; }
+    .me-btn.suggest { text-decoration: none; color: var(--accent); background: var(--accent-soft); padding: 2px 10px; border-radius: 99px; font-weight: 600; }
 
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 
@@ -105,7 +107,7 @@
       <img src="icons/icon48.png" alt="">
       <div>
         <h1>Follower Checker</h1>
-        <p id="accountLine">Results</p>
+        <p><span id="accountLine">Results</span> <button class="btn-link me-btn" type="button" id="meBtn" hidden></button></p>
       </div>
       <div class="spacer"></div>
       <button class="icon-btn" id="darkToggle" type="button" title="Toggle dark mode" aria-label="Toggle dark mode">

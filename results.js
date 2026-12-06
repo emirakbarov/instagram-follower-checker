@@ -20,8 +20,8 @@ const ago = (t) => {
 };
 
 // list labels depend on whose account it is
-const labelsFor = (acct) => {
-    const own = !acct || acct.own;
+const labelsFor = (acct, meId) => {
+    const own = !acct || acct.id === meId; // no account yet: neutral "you" wording
     const who = own ? null : "@" + acct.username;
     return {
         dontFollowMeBack: { label: own ? "Don't follow you back" : "Don't follow " + who + " back", empty: [own ? "Everyone you follow follows you back." : "Everyone " + who + " follows follows them back.", ""] },
@@ -37,10 +37,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const $ = (id) => document.getElementById(id);
     const show = (id, text) => { const el = $(id); el.textContent = text || ""; el.hidden = !text; };
 
-    let accounts = [];       // trackedAccounts
+    let accounts = [];       // trackedAccounts (shown with "me" first)
+    let meId = null;         // the account the user marked as theirs ("meAccount")
+    const isMe = (acc) => !!acc && acc.id === meId;
+    const ordered = (list) => list.slice().sort((a, b) => (isMe(b) - isMe(a)) || (b.lastChecked - a.lastChecked));
     let selected = null;     // { id, username, own, lastChecked }
     let data = null;         // { key: [{id, username, full_name}] } for the selected account
-    let LISTS = labelsFor(null);
+    let LISTS = labelsFor(null, null);
     let current = "dontFollowMeBack";
     let query = "";
     let mode = null;         // "running" | "results"
@@ -169,7 +172,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const name = document.createElement("span");
             name.textContent = "@" + acc.username;
             main.appendChild(name);
-            if (acc.own) {
+            if (isMe(acc)) {
                 const you = document.createElement("span");
                 you.className = "you";
                 you.textContent = "You";
@@ -197,13 +200,34 @@ document.addEventListener("DOMContentLoaded", () => {
     const removeAccount = async (acc) => {
         if (typeof confirm === "function" && !confirm("Stop tracking @" + acc.username + "? Its saved results and history will be deleted.")) return;
         accounts = accounts.filter((a) => a.id !== acc.id);
-        await chrome.storage.local.remove(["acct:" + acc.id]);
+        await chrome.storage.local.remove(["acct:" + acc.id].concat(isMe(acc) ? ["meAccount"] : []));
+        if (isMe(acc)) meId = null;
         await chrome.storage.local.set({ trackedAccounts: accounts });
         if (selected && selected.id === acc.id) {
             if (accounts.length) await showAccount(accounts[0].id);
-            else { selected = null; data = null; $("resultsArea").hidden = true; $("accountLine").textContent = "Results"; renderAccountBar(); show("errorBox", "No tracked accounts. Open instagram.com, click the extension and press Check followers."); show("statsLine", ""); }
+            else { selected = null; data = null; $("resultsArea").hidden = true; $("accountLine").textContent = "Results"; $("meBtn").hidden = true; renderAccountBar(); show("errorBox", "No tracked accounts. Open instagram.com, click the extension and press Check followers."); show("statsLine", ""); }
         } else renderAccountBar();
     };
+
+    // ---------- "this is me" ----------
+    // The user decides which tracked account is theirs. We only suggest it when the
+    // account is the one logged in to Instagram and nobody has been marked yet.
+    const renderMeButton = (acc) => {
+        const btn = $("meBtn");
+        btn.classList.remove("suggest");
+        if (isMe(acc)) { btn.textContent = "This is you \u00b7 undo"; btn.dataset.action = "unset"; }
+        else if (!meId && acc.own) { btn.textContent = "Is this you? Mark as me"; btn.dataset.action = "set"; btn.classList.add("suggest"); }
+        else { btn.textContent = "This is me"; btn.dataset.action = "set"; }
+        btn.hidden = false;
+    };
+    $("meBtn").addEventListener("click", async () => {
+        if (!selected) return;
+        meId = $("meBtn").dataset.action === "set" ? selected.id : null;
+        if (meId) await chrome.storage.local.set({ meAccount: meId });
+        else await chrome.storage.local.remove(["meAccount"]);
+        accounts = ordered(accounts);
+        await showAccount(selected.id); // labels, badge and order all follow
+    });
 
     // ---------- one account's results ----------
     const resetNotes = () => ["infoLine", "historyNote", "warnBox", "changesNote"].forEach((id) => show(id, ""));
@@ -212,7 +236,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const acc = accounts.find((a) => a.id === id) || accounts[0];
         if (!acc) return;
         selected = acc;
-        LISTS = labelsFor(acc);
+        LISTS = labelsFor(acc, meId);
         const key = "acct:" + acc.id;
         const entry = (await chrome.storage.local.get([key]))[key] || {};
         const last = entry.last;
@@ -234,12 +258,13 @@ document.addEventListener("DOMContentLoaded", () => {
         if (meta.hiddenVerified) {
             const h = meta.hiddenVerified;
             if ((h.followers || 0) + (h.following || 0)) {
-                show("infoLine", "Verified accounts hidden: " + fmt(h.following || 0) + (acc.own ? " you follow, " : " they follow, ") + fmt(h.followers || 0) + " following " + (acc.own ? "you." : "them."));
+                show("infoLine", "Verified accounts hidden: " + fmt(h.following || 0) + (isMe(acc) ? " you follow, " : " they follow, ") + fmt(h.followers || 0) + " following " + (isMe(acc) ? "you." : "them."));
             }
         }
         if ((last.warnings || []).length) show("warnBox", last.warnings.join("\n"));
         if (last.stats) show("statsLine", "Took " + last.stats.seconds + "s · " + fmt(last.stats.requests) + " requests");
-        $("clearHistoryBtn").textContent = acc.own ? "Clear history" : "Clear @" + acc.username + "'s history";
+        $("clearHistoryBtn").textContent = isMe(acc) ? "Clear history" : "Clear @" + acc.username + "'s history";
+        renderMeButton(acc);
 
         renderChanges(last.changes, acc);
         renderChart(entry.history);
@@ -266,7 +291,7 @@ document.addEventListener("DOMContentLoaded", () => {
         $("newFollowers-count").textContent = "+" + fmt(data.newFollowers.length);
         $("lostFollowers-count").textContent = (data.lostFollowers.length ? "−" : "") + fmt(data.lostFollowers.length);
         $("changesSince").textContent = when(ch.since) + " (" + ago(ch.since) + ")";
-        const subj = acc.own ? "you" : "@" + acc.username;
+        const subj = isMe(acc) ? "you" : "@" + acc.username;
         const yours = [];
         if ((ch.youFollowed || []).length) yours.push(subj + " followed " + fmt(ch.youFollowed.length));
         if ((ch.youUnfollowed || []).length) yours.push(subj + " unfollowed " + fmt(ch.youUnfollowed.length));
@@ -356,7 +381,10 @@ document.addEventListener("DOMContentLoaded", () => {
             try { chrome.tabs.getCurrent((t) => { if (t && !t.active) chrome.tabs.update(t.id, { active: true }); }); } catch (e) { /* not in a tab */ }
         }
         show("errorBox", d.status === "error" ? d.error : "");
-        accounts = (await chrome.storage.local.get(["trackedAccounts"])).trackedAccounts || [];
+        const st = await chrome.storage.local.get(["trackedAccounts", "meAccount"]);
+        accounts = st.trackedAccounts || [];
+        meId = accounts.some((a) => a.id === st.meAccount) ? st.meAccount : null;
+        accounts = ordered(accounts);
         if (!accounts.length) {
             renderAccountBar();
             if (d.status !== "error") show("errorBox", "No results yet. Open instagram.com, click the extension and press Check followers.");
