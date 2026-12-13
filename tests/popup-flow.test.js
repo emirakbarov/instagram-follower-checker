@@ -185,12 +185,19 @@ test("hiding verified accounts is explained on the results page", async () => {
     assert.match(results.els.infoLine.textContent, /Verified accounts hidden: 1 they follow, 0 following them/);
 });
 
-test("rate-limited lookup: no scary warning, just 'Your account'", async () => {
-    const b = makeBrowser({ fetchImpl: igFetch({
+test("rate-limited lookup after an earlier check: no scary warning, just 'Your account'", async () => {
+    const b = makeBrowser({ fetchImpl: igFetch() });
+    let popup = await openPopup(b);
+    popup.els.username.value = "emir";
+    await popup.els["username-form"].dispatch("submit");
+    await Promise.all(b.jobs);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(b.storage.store.selfAccount)), { id: "1", username: "emir" });
+    b.fetch = igFetch({
         "/api/v1/users/1/info/": () => ({ ok: false, status: 429, json: async () => ({}) }),
         "/api/v1/users/web_profile_info/": () => ({ ok: false, status: 404, json: async () => ({}) }),
-    }) });
-    const popup = await openPopup(b);
+    });
+    popup = await openPopup(b);
+    await popup.els.newCheckBtn.dispatch("click");
     popup.els.username.value = "emir";
     await popup.els["username-form"].dispatch("submit");
     await Promise.all(b.jobs);
@@ -580,4 +587,55 @@ test("rate prompt: never after a failed check, and failures don't count", async 
     const results = await runCheck(b, { username: "nobody" });
     assert.strictEqual(results.els.rateBox.hidden, true);
     assert.strictEqual(b.storage.store.checkCount, 1);
+});
+
+
+// ---------- THE BUG, end to end ----------
+// Instagram as you saw it: your info lookup rate-limited, profile info 404 for everyone.
+const brokenLookups = (mine, friend, friendId = "999") => async (url) => {
+    const p = new URL(url).pathname, q = new URL(url).searchParams;
+    if (p === "/api/v1/users/1/info/" || p === "/api/v1/users/web_profile_info/") return { ok: false, status: p.endsWith("/info/") ? 429 : 404, json: async () => ({}) };
+    if (p.startsWith("/api/v1/friendships/1/")) {
+        const who = p.endsWith("/followers/") ? mine.followers : mine.following;
+        return ok({ users: users(...who).map((x) => (x.username === "friend" ? { ...x, pk: friendId } : x)) });
+    }
+    if (p.startsWith("/api/v1/friendships/" + friendId + "/")) return ok({ users: users(...(p.endsWith("/followers/") ? friend.followers : friend.following)) });
+    return { ok: false, status: 404, json: async () => ({}), text: async () => "" };
+};
+
+test("REGRESSION (end to end): checking a friend you follow shows THEIR data, even with your lookups failing", async () => {
+    const mine = { followers: ["a", "b"], following: ["a", "friend"] }, friend = { followers: ["z1", "z2", "z3"], following: ["z1"] };
+    const b = makeBrowser({ fetchImpl: igFetch() });
+    await runCheck(b);                                    // your account, fine
+    const before = JSON.stringify(b.storage.store["acct:1"]);
+    b.fetch = brokenLookups(mine, friend);
+    const results = await runCheck(b, { username: "friend" });
+    assert.strictEqual(results.els.errorBox.hidden, true);
+    assert.match(results.els.accountLine.textContent, /^@friend · checked/);
+    assert.strictEqual(results.els["followers-count"].textContent, "3");
+    assert.deepStrictEqual(rows(results, "dontFollowMeBack"), []);          // friend follows z1, z1 follows back
+    await results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "iDontFollowBack").dispatch("click");
+    assert.deepStrictEqual(rows(results, "iDontFollowBack"), ["z2", "z3"]);
+    assert.ok(!rows(results, "iDontFollowBack").includes("a"));             // none of YOUR people
+    assert.strictEqual(JSON.stringify(b.storage.store["acct:1"]), before); // yours untouched
+});
+
+test("REGRESSION (end to end): a friend who can't be found gives an error, never your data", async () => {
+    const b = makeBrowser({ fetchImpl: igFetch() });
+    await runCheck(b);
+    const before = JSON.stringify(b.storage.store["acct:1"]);
+    b.fetch = brokenLookups({ followers: ["a"], following: ["a"] }, { followers: [], following: [] });
+    const results = await runCheck(b, { username: "stranger" });
+    assert.strictEqual(results.els.errorBox.hidden, false);
+    assert.match(results.els.errorBox.textContent, /@stranger/);
+    assert.strictEqual(JSON.stringify(b.storage.store["acct:1"]), before);
+    assert.strictEqual(Array.from(b.storage.store.trackedAccounts, (a) => a.username).join(), "emir");
+});
+
+test("REGRESSION (end to end): friend checked FIRST on a fresh install never shows your data", async () => {
+    const b = makeBrowser({ fetchImpl: brokenLookups({ followers: ["a"], following: ["friend"] }, { followers: ["q"], following: [] }) });
+    const results = await runCheck(b, { username: "friend" });
+    assert.match(results.els.accountLine.textContent, /^@friend · checked/);
+    assert.strictEqual(results.els["followers-count"].textContent, "1");
+    assert.strictEqual(b.storage.store["acct:1"], undefined);
 });

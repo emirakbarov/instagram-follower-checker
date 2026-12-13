@@ -79,17 +79,114 @@ test("not logged in (no ds_user_id cookie) fails fast with no requests", async (
     assert.strictEqual(calls.length, 0);
 });
 
-test("rate-limited lookup: no retry hammering, falls back to logged-in account", async () => {
+test("rate-limited lookup of YOUR account: falls back to it only because an earlier check confirmed it", async () => {
     const calls = mockInstagram({
         followers: [u("a")], following: [],
         fail: { ["/api/v1/users/" + ME + "/info/"]: { status: 429, times: 99 }, "/api/v1/users/web_profile_info/": { status: 404, times: 99 } },
     });
-    const r = await fetchFollowData("emir", false, FAST);
+    const r = await fetchFollowData("emir", false, { ...FAST, knownSelf: { id: ME, username: "emir" } });
     assert.deepStrictEqual(names(r.iDontFollowBack), ["a"]);
-    assert.deepStrictEqual(r.warnings, []);       // no scary warning
-    assert.strictEqual(r.meta.confirmed, false); // the UI says "Your account" instead
-    const lookups = calls.filter((c) => !c.url.includes("/friendships/"));
-    assert.strictEqual(lookups.length, 2); // one try each, no retries
+    assert.deepStrictEqual(r.warnings, []);
+    assert.strictEqual(r.meta.confirmed, false); // the UI says "Your account"
+    assert.strictEqual(calls.filter((c) => c.url.includes("/info/")).length, 1); // one try, no retries
+});
+
+test("rate-limited lookup with nothing confirmed yet: stops instead of guessing", async () => {
+    const calls = mockInstagram({
+        followers: [u("a")], following: [],
+        fail: { ["/api/v1/users/" + ME + "/info/"]: { status: 429, times: 99 }, "/api/v1/users/web_profile_info/": { status: 404, times: 99 } },
+    });
+    await assert.rejects(fetchFollowData("emir", false, FAST), /rate-limiting|Couldn't find/);
+    assert.ok(!calls.some((c) => /friendships\/123\/(followers|following)\/\?count=2/.test(c.url))); // no lists downloaded
+});
+
+// ---------- THE BUG: a friend's check must never return your data ----------
+const isDownload = (url, id) => new RegExp("/friendships/" + id + "/(followers|following)/\\?count=2(&|$)").test(url);
+
+test("REGRESSION: friend check while your lookup is rate-limited and profile info 404s never uses your account", async () => {
+    // exactly the situation that showed your data for a friend
+    const calls = mockInstagram({
+        followers: [u("a")], following: [u("a")],          // you don't follow the friend
+        fail: { ["/api/v1/users/" + ME + "/info/"]: { status: 429, times: 99 }, "/api/v1/users/web_profile_info/": { status: 404, times: 99 } },
+    });
+    await assert.rejects(fetchFollowData("friend", false, FAST), /Couldn't find @friend|rate-limiting/);
+    assert.ok(!calls.some((c) => isDownload(c.url, ME)), "must not download your lists");
+});
+
+test("REGRESSION: same, with your account confirmed earlier: still never your data", async () => {
+    const calls = mockInstagram({
+        followers: [u("a")], following: [u("a")],
+        fail: { ["/api/v1/users/" + ME + "/info/"]: { status: 429, times: 99 }, "/api/v1/users/web_profile_info/": { status: 404, times: 99 } },
+    });
+    await assert.rejects(fetchFollowData("friend", false, { ...FAST, knownSelf: { id: ME, username: "emir" } }), /Couldn't find @friend/);
+    assert.ok(!calls.some((c) => isDownload(c.url, ME)));
+    assert.ok(!calls.some((c) => c.url.includes("/users/" + ME + "/info/"))); // knows you're @emir: no wasted request
+});
+
+test("friend you follow is found by searching your own following list (works when other lookups fail)", async () => {
+    const friend = { pk: "999", username: "friend", full_name: "F" };
+    const calls = mockInstagram({
+        followers: [u("a")], following: [u("a"), friend],
+        fail: { ["/api/v1/users/" + ME + "/info/"]: { status: 429, times: 99 }, "/api/v1/users/web_profile_info/": { status: 404, times: 99 } },
+    });
+    const r = await fetchFollowData("friend", false, FAST);
+    assert.strictEqual(r.meta.accountId, "999");
+    assert.ok(calls.some((c) => isDownload(c.url, "999")));
+    assert.ok(!calls.some((c) => isDownload(c.url, ME)));
+    assert.ok(calls.some((c) => /following\/\?count=50&search_surface=follow_list_page&query=friend/.test(c.url)));
+});
+
+test("friend who follows you (but you don't follow) is found via your followers list", async () => {
+    const calls = mockInstagram({
+        followers: [{ pk: "999", username: "friend", full_name: "F" }], following: [],
+        fail: { "/api/v1/users/web_profile_info/": { status: 404, times: 99 } },
+    });
+    const r = await fetchFollowData("friend", false, FAST);
+    assert.strictEqual(r.meta.accountId, "999");
+    assert.ok(!calls.some((c) => isDownload(c.url, ME)));
+});
+
+test("a similar username in your lists is not mistaken for the one typed", async () => {
+    mockInstagram({
+        followers: [], following: [{ pk: "555", username: "friend_2", full_name: "" }, { pk: "556", username: "thefriend", full_name: "" }],
+        fail: { "/api/v1/users/web_profile_info/": { status: 404, times: 99 } },
+    });
+    await assert.rejects(fetchFollowData("friend", false, FAST), /Couldn't find @friend/);
+});
+
+test("Instagram search fallback finds an exact match", async () => {
+    const calls = mockInstagram({ followers: [], following: [], fail: { "/api/v1/users/web_profile_info/": { status: 404, times: 99 } } });
+    const inner = global.fetch;
+    global.fetch = async (url, init) => {
+        if (new URL(url).pathname === "/api/v1/web/search/topsearch/")
+            return { ok: true, status: 200, json: async () => ({ users: [{ user: { pk: "1000", username: "friendx" } }, { user: { pk: "999", username: "friend" } }] }) };
+        return inner(url, init);
+    };
+    const r = await fetchFollowData("friend", false, FAST);
+    assert.strictEqual(r.meta.accountId, "999");
+});
+
+test("profile page fallback reads the id next to the username", async () => {
+    mockInstagram({ followers: [], following: [], fail: { "/api/v1/users/web_profile_info/": { status: 404, times: 99 } } });
+    const inner = global.fetch;
+    global.fetch = async (url, init) => {
+        if (new URL(url).pathname === "/friend/")
+            return { ok: true, status: 200, text: async () => '<script>{"viewer":{"id":"123","username":"emir"}}{"user":{"id":"999","full_name":"F","username":"friend"}}</script>' };
+        return inner(url, init);
+    };
+    const r = await fetchFollowData("friend", false, FAST);
+    assert.strictEqual(r.meta.accountId, "999");
+});
+
+test("if anything maps the typed friend to YOUR id while you're known as someone else, it's refused", async () => {
+    mockInstagram({ followers: [], following: [], profiles: { friend: { id: ME, username: "friend" } } });
+    await assert.rejects(fetchFollowData("friend", false, { ...FAST, knownSelf: { id: ME, username: "emir" } }), /Couldn't find @friend/);
+});
+
+test("your own check records who you are, for next time", async () => {
+    mockInstagram({ followers: [], following: [] });
+    const r = await fetchFollowData("emir", false, FAST);
+    assert.deepStrictEqual(r.meta.selfAccount, { id: ME, username: "emir" });
 });
 
 test("rate limit on a list page: waits it out, reports progress, continues", async () => {

@@ -22,12 +22,15 @@
     const set = (o) => (stale() ? Promise.resolve() : chrome.storage.local.set(o));
 
     try {
+        const { selfAccount } = await chrome.storage.local.get("selfAccount");
         const data = await fetchFollowData(job.username, job.removeVerified, {
+            knownSelf: selfAccount || null,
             onProgress: (text, state) => set({ progress: text, progressState: JSON.stringify(state), heartbeat: Date.now() }),
             shouldStop: stale,
         });
         if (stale()) return;
         const meta = data.meta, id = meta.accountId, key = "acct:" + id;
+        if (meta.selfAccount) await chrome.storage.local.set({ selfAccount: meta.selfAccount });
         const store = await chrome.storage.local.get([key, "trackedAccounts", "history"]);
         const saved = store[key] || {};
         let history = saved.history || null;
