@@ -47,7 +47,7 @@ function makeBrowser({ tabUrl = "https://www.instagram.com/", fetchImpl, storage
                 getCurrent: (cb) => cb({ id: 5, active: false }),
                 update: (id, o) => { b.focused = o.active; },
             },
-            runtime: { getURL: (p) => "chrome-extension://x/" + p },
+            runtime: { id: "storeid123", getURL: (p) => "chrome-extension://x/" + p },
             scripting: {
                 // like Chrome: resolves once files are evaluated, not when async work inside ends
                 executeScript: async ({ files }) => {
@@ -301,7 +301,7 @@ async function runCheck(b, { username = "emir", hideVerified = false } = {}) {
     await tick();
     return openResults(b);
 }
-const users = (...ns) => ns.map((n) => ({ pk: "id-" + n.split(":")[0], username: n.split(":").pop(), full_name: n.toUpperCase(), is_verified: n.startsWith("v") }));
+const users = (...ns) => ns.map((n) => ({ pk: "id-" + n.split(":")[0], username: n.split(":").pop(), full_name: n.toUpperCase(), is_verified: n.startsWith("v"), profile_pic_url: "https://cdn.test/" + n.split(":").pop() + ".jpg" }));
 const lists = (state) => async (url) => {
     const p = new URL(url).pathname;
     if (p === "/api/v1/users/1/info/") return ok({ user: { username: "emir", follower_count: state.followers.length, following_count: state.following.length } });
@@ -506,4 +506,78 @@ test("history: survives starting a new check, and Clear history removes it", asy
     global.confirm = g;
     assert.strictEqual(b.storage.store.history, undefined);
     assert.match(results.els.historyNote.textContent, /History cleared/);
+});
+
+
+// ---------- profile pictures ----------
+const avatarOf = (doc, key, i) => doc.els[key + "-list"].children[i].children[0].children[0];
+
+test("profile pictures show on every row, lazily, and fall back to the initial if they fail", async () => {
+    const b = makeBrowser({ fetchImpl: lists({ followers: ["a", "b"], following: ["a", "x"] }) });
+    const results = await runCheck(b);
+    const av = avatarOf(results, "dontFollowMeBack", 0);
+    assert.strictEqual(av.className, "avatar");
+    assert.strictEqual(av._text, "x");                       // initial still underneath
+    const img = av.children.find((c) => c.tagName === "IMG");
+    assert.strictEqual(img.src, "https://cdn.test/x.jpg");
+    assert.strictEqual(img.loading, "lazy");
+    assert.strictEqual(img.referrerPolicy, "no-referrer");
+    await img.dispatch("error");                              // expired or blocked
+    assert.ok(!av.children.some((c) => c.tagName === "IMG"));
+    assert.strictEqual(av._text, "x");
+});
+
+test("rows without a picture just show the initial", async () => {
+    const b = makeBrowser({ fetchImpl: igFetch() });
+    const popup = await openPopup(b);
+    popup.els.username.value = "emir";
+    await popup.els["username-form"].dispatch("submit");
+    await Promise.all(b.jobs);
+    const results = await openResults(b);
+    const av = avatarOf(results, "dontFollowMeBack", 0);
+    assert.ok(!av.children.some((c) => c.tagName === "IMG"));
+});
+
+test("unfollowers keep the picture from your last check", async () => {
+    const state = { followers: ["a", "b"], following: [] };
+    const b = makeBrowser({ fetchImpl: lists(state) });
+    await runCheck(b);
+    state.followers = ["a"];
+    const results = await runCheck(b);
+    await results.querySelectorAll(".tab-button").find((x) => x.dataset.tab === "lostFollowers").dispatch("click");
+    const img = avatarOf(results, "lostFollowers", 0).children.find((c) => c.tagName === "IMG");
+    assert.strictEqual(img.src, "https://cdn.test/b.jpg");
+});
+
+// ---------- "rate it" ----------
+test("rate prompt: hidden on the first check, shown once on the second", async () => {
+    const b = makeBrowser({ fetchImpl: lists({ followers: ["a"], following: [] }) });
+    let results = await runCheck(b);
+    assert.strictEqual(results.els.rateBox.hidden, true);
+    results = await runCheck(b);
+    assert.strictEqual(results.els.rateBox.hidden, false);
+    assert.strictEqual(results.els.rateBtn.href, "https://chromewebstore.google.com/detail/storeid123/reviews");
+    assert.strictEqual(b.storage.store.checkCount, 2);
+});
+
+test("rate prompt: 'Not now' or 'Rate it' hides it for good", async () => {
+    for (const [btn, why] of [["rateLaterBtn", "dismissed"], ["rateBtn", "rated"]]) {
+        const b = makeBrowser({ fetchImpl: lists({ followers: ["a"], following: [] }) });
+        await runCheck(b);
+        let results = await runCheck(b);
+        await results.els[btn].dispatch("click");
+        assert.strictEqual(results.els.rateBox.hidden, true);
+        assert.strictEqual(b.storage.store.ratePrompt, why);
+        results = await runCheck(b);
+        assert.strictEqual(results.els.rateBox.hidden, true);
+    }
+});
+
+test("rate prompt: never after a failed check, and failures don't count", async () => {
+    const b = makeBrowser({ fetchImpl: lists({ followers: ["a"], following: [] }) });
+    await runCheck(b);
+    b.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const results = await runCheck(b, { username: "nobody" });
+    assert.strictEqual(results.els.rateBox.hidden, true);
+    assert.strictEqual(b.storage.store.checkCount, 1);
 });

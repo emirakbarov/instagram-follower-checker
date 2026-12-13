@@ -90,6 +90,19 @@ document.addEventListener("DOMContentLoaded", () => {
         av.className = "avatar";
         av.style.background = "hsl(" + hue(item.username) + " 55% 52%)";
         av.textContent = (item.username || "?").replace(/[^a-z0-9]/gi, "").charAt(0) || "?";
+        // Profile picture on top of the coloured initial. Instagram's picture links
+        // expire after a few days and may refuse to load here; either way the image
+        // removes itself and the initial underneath shows instead.
+        if (item.pic) {
+            const img = document.createElement("img");
+            img.alt = "";
+            img.loading = "lazy";
+            img.decoding = "async";
+            img.referrerPolicy = "no-referrer";
+            img.addEventListener("error", () => img.remove());
+            img.src = item.pic;
+            av.appendChild(img);
+        }
         const who = document.createElement("span");
         who.className = "who";
         const u = document.createElement("span");
@@ -344,6 +357,20 @@ document.addEventListener("DOMContentLoaded", () => {
         renderChart(null);
     });
 
+    // ---------- "rate it" (shown once, after a couple of successful checks) ----------
+    // Asks everyone the same way, nothing offered in return; gone for good after
+    // "Rate it" or "Not now".
+    const RATE_AFTER = 2;
+    const storeUrl = () => "https://chromewebstore.google.com/detail/" + chrome.runtime.id + "/reviews";
+    const maybeShowRate = async (status) => {
+        const { checkCount = 0, ratePrompt } = await chrome.storage.local.get(["checkCount", "ratePrompt"]);
+        $("rateBox").hidden = !(status === "done" && !ratePrompt && checkCount >= RATE_AFTER);
+        $("rateBtn").href = storeUrl();
+    };
+    const closeRate = (why) => { $("rateBox").hidden = true; chrome.storage.local.set({ ratePrompt: why }); };
+    $("rateBtn").addEventListener("click", () => closeRate("rated"));
+    $("rateLaterBtn").addEventListener("click", () => closeRate("dismissed"));
+
     // ---------- copy ----------
     const toast = () => {
         $("copiedNotice").hidden = false;
@@ -392,6 +419,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         const pick = d.status === "done" && d.currentAccount ? d.currentAccount : (selected ? selected.id : accounts[0].id);
         await showAccount(pick);
+        await maybeShowRate(d.status);
     };
 
     refresh();

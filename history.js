@@ -7,7 +7,7 @@
 // Stored under chrome.storage.local "history":
 // {
 //   accountId, username,
-//   last:   { t, followers: [[id, username, fullName], ...], following: [...] },
+//   last:   { t, followers: [[id, username, fullName, picUrl], ...], following: [...] },
 //   points: [{ t, followers, following }, ...]   // one per check, for the chart
 // }
 // `var`, not `const`: this file is injected into the same tab on every check, and a
@@ -16,7 +16,7 @@ var HISTORY_MAX_POINTS = 500;
 
 function diffSnapshots(prev, cur) {
     const ids = (list) => new Set(list.map((x) => x[0]));
-    const toItem = (x) => ({ id: x[0], username: x[1], full_name: x[2] || "" });
+    const toItem = (x) => ({ id: x[0], username: x[1], full_name: x[2] || "", pic: x[3] || "" });
     const added = (a, b) => { const s = ids(a); return b.filter((x) => !s.has(x[0])).map(toItem); };
     return {
         newFollowers: added(prev.followers, cur.followers),

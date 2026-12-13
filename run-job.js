@@ -56,7 +56,9 @@
         tracked.push({ id, username: meta.username, own: !!meta.ownAccount, lastChecked: meta.finishedAt });
         tracked.sort((a, b) => (b.own - a.own) || (b.lastChecked - a.lastChecked));
 
-        await set({ [key]: { last, history }, trackedAccounts: tracked });
+        // count successful checks (drives the one-time "rate it" prompt)
+        const { checkCount = 0 } = await chrome.storage.local.get("checkCount");
+        await set({ [key]: { last, history }, trackedAccounts: tracked, checkCount: checkCount + 1 });
         if (store.history) await chrome.storage.local.remove("history");
         await set({
             currentAccount: id,

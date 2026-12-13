@@ -200,12 +200,12 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
         }
         // full, unfiltered list for history snapshots (so hiding verified accounts
         // never looks like people unfollowing): [id, username, full name]
-        everyone[kind] = [...byName.values()].map((u) => [idOf(u), u.username, u.full_name || ""]);
+        everyone[kind] = [...byName.values()].map((u) => [idOf(u), u.username, u.full_name || "", u.profile_pic_url || ""]);
         const list = [];
         hidden[kind] = 0;
         for (const u of byName.values()) {
             if (removeVerifiedAccounts && u.is_verified) { hidden[kind]++; continue; }
-            list.push({ id: idOf(u), username: u.username, full_name: u.full_name || "" });
+            list.push({ id: idOf(u), username: u.username, full_name: u.full_name || "", pic: u.profile_pic_url || "" });
         }
         return list;
     };
