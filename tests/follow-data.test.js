@@ -312,3 +312,52 @@ test("if Instagram rejects big pages (400), it retries that page at 50 and carri
     assert.strictEqual(r.followers.length, 2);
     assert.strictEqual(r.stats.lists.followers.pageSize, 50);
 });
+
+
+test("friend far down your following is found even if Instagram ignores the name filter", async () => {
+    const many = Array.from({ length: 70 }, (_, i) => u("p" + i));   // friend is past the first 50
+    const friend = { pk: "999", username: "friend", full_name: "F" };
+    const calls = mockInstagram({
+        followers: [], following: many.concat([friend]),
+        fail: { ["/api/v1/users/" + ME + "/info/"]: { status: 429, times: 99 }, "/api/v1/users/web_profile_info/": { status: 404, times: 99 } },
+    });
+    const r = await fetchFollowData("friend", false, FAST);         // the mock ignores ?query= like Instagram might
+    assert.strictEqual(r.meta.accountId, "999");
+    assert.ok(!calls.some((c) => isDownload(c.url, ME)));            // walking to look them up isn't downloading your data
+    assert.ok(calls.some((c) => isDownload(c.url, "999")));
+    assert.ok(calls.some((c) => /friendships\/123\/following\/\?search_surface=follow_list_page&count=2&max_id=/.test(c.url)));
+});
+
+test("when Instagram does filter by name and they're not there, it doesn't walk the whole list", async () => {
+    const calls = mockInstagram({ followers: [], following: [], fail: { "/api/v1/users/web_profile_info/": { status: 404, times: 99 } } });
+    const inner = global.fetch;
+    global.fetch = async (url, init) => {
+        const p = new URL(url);
+        if (p.pathname.startsWith("/api/v1/friendships/" + ME + "/") && p.searchParams.get("query"))
+            return { ok: true, status: 200, json: async () => ({ users: [{ pk: "5", username: "friendly" }], next_max_id: "50" }) };
+        return inner(url, init);
+    };
+    await assert.rejects(fetchFollowData("friend", false, FAST), /Couldn't find @friend/);
+    assert.ok(!calls.some((c) => /max_id=50/.test(c.url)));
+});
+
+
+test("people you follow are always found, wherever they are in a long following list", async () => {
+    for (const pos of [0, 7, 59]) {
+        const list = Array.from({ length: 60 }, (_, i) => u("p" + i));
+        list[pos] = { pk: "999", username: "friend", full_name: "F" };
+        mockInstagram({
+            followers: [], following: list,
+            fail: { ["/api/v1/users/" + ME + "/info/"]: { status: 429, times: 99 }, "/api/v1/users/web_profile_info/": { status: 404, times: 99 },
+                "/api/v1/web/search/topsearch/": { status: 404, times: 99 } },
+        });
+        const r = await fetchFollowData("friend", false, FAST);
+        assert.strictEqual(r.meta.accountId, "999", "position " + pos);
+    }
+});
+
+test("someone who only follows you (you don't follow them) isn't walked for, so no wasted requests", async () => {
+    const calls = mockInstagram({ followers: Array.from({ length: 20 }, (_, i) => u("f" + i)), following: [], fail: { "/api/v1/users/web_profile_info/": { status: 404, times: 99 } } });
+    await assert.rejects(fetchFollowData("nobody", false, FAST), /Couldn't find @nobody/);
+    assert.ok(!calls.some((c) => /friendships\/123\/followers\/\?search_surface=follow_list_page&count=2&max_id=/.test(c.url)));
+});

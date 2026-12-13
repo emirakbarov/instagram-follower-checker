@@ -18,6 +18,7 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
         onProgress: () => {},   // (text, state) -> state = { note, followers, following }
         shouldStop: () => false, // checked before every page; true = abandon the run
         knownSelf: null,         // { id, username } of the logged-in account, from an earlier check
+        lookupMaxPages: 60,      // max pages walked per list when looking a friend up
         cookie: typeof document !== "undefined" ? document.cookie : "",
     }, options || {});
 
@@ -106,14 +107,39 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
         }
     }
 
-    // b) someone else's account: search YOUR following, then followers, for them.
+    // b) someone else's account: find them in YOUR following (guaranteed for anyone
+    //    you follow), then a quick filtered search of your followers.
     //    These list endpoints are the ones the whole check relies on, so they keep
-    //    working when the lookups below are rate-limited or retired.
+    //    working when the lookups below are rate-limited or retired. First ask
+    //    Instagram to filter by name; if it ignores the filter (the page comes back
+    //    with other names), walk the whole list page by page until we find them.
+    const findInMyList = async (kind) => {
+        const base = "https://www.instagram.com/api/v1/friendships/" + cookieId + "/" + kind + "/";
+        const res = await tryJson(base + "?count=50&search_surface=follow_list_page&query=" + encodeURIComponent(username), notes);
+        if (!res) return null;
+        const users = res.users || [];
+        const hit = users.find((x) => x && same(x.username));
+        if (hit) return hit;
+        const filtered = users.every((x) => x && String(x.username).toLowerCase().includes(username));
+        if (filtered) return null; // Instagram did filter: they're not in this list
+        if (kind !== "following") return null; // only your following is walked in full
+        let maxId = res.next_max_id || null, pages = 0;
+        while (maxId && pages < opts.lookupMaxPages) {
+            checkStop();
+            progress("Looking up @" + username + " in your " + kind + "...");
+            await sleep(jitter(opts.pageDelayMs));
+            const page = await tryJson(base + "?search_surface=follow_list_page&count=" + opts.pageSize + "&max_id=" + encodeURIComponent(maxId), notes);
+            if (!page) return null;
+            pages++;
+            const h = (page.users || []).find((x) => x && same(x.username));
+            if (h) return h;
+            maxId = page.next_max_id || null;
+        }
+        return null;
+    };
     for (const kind of ["following", "followers"]) {
         if (userId || same(selfUsername)) break;
-        const res = await tryJson("https://www.instagram.com/api/v1/friendships/" + cookieId + "/" + kind +
-            "/?count=50&search_surface=follow_list_page&query=" + encodeURIComponent(username), notes);
-        const hit = res && (res.users || []).find((x) => x && same(x.username));
+        const hit = await findInMyList(kind);
         if (hit && (hit.pk || hit.pk_id || hit.id)) userId = String(hit.pk || hit.pk_id || hit.id);
     }
 
