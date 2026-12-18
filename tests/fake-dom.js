@@ -39,7 +39,9 @@ class El {
     set textContent(v) { this._text = String(v); this.children = []; }
     set innerHTML(v) { this._html = v; this.children = []; }
     get firstElementChild() { if (!this.children.length) this.children.push(new El("span")); return this.children[0]; }
-    appendChild(c) { this.children.push(c); return c; }
+    appendChild(c) { this.children.push(c); c.parent = this; return c; }
+    remove() { if (this.parent) this.parent.children = this.parent.children.filter((x) => x !== this); this.parent = null; }
+    setAttribute(k, v) { (this.attrs = this.attrs || {})[k] = String(v); }
     replaceChildren() { this.children = []; this._text = ""; }
     addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
     async dispatch(t, ev) { for (const fn of this.listeners[t] || []) await fn(Object.assign({ preventDefault() {}, target: this }, ev)); }

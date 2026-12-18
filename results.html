@@ -13,6 +13,8 @@
     .topbar h1 { font-size: 20px; margin: 0; line-height: 1.2; }
     .topbar p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
     .topbar .spacer { flex: 1; }
+    .me-btn { font-size: 12.5px; margin-left: 6px; }
+    .me-btn.suggest { text-decoration: none; color: var(--accent); background: var(--accent-soft); padding: 2px 10px; border-radius: 99px; font-weight: 600; }
 
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 
@@ -38,7 +40,7 @@
     .toolbar { display: flex; gap: 10px; align-items: center; padding: 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
     .search { flex: 1; min-width: 200px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
     .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: var(--surface); }
-    .search input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); }
+    .search input { flex: 1; min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); }
     .search svg { color: var(--faint); flex: none; }
     #showing { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 
@@ -49,7 +51,8 @@
     a.row { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 10px; text-decoration: none; transition: background .12s; }
     a.row:hover { background: var(--surface-2); }
     a.row:hover .open { color: var(--accent); }
-    .avatar { width: 36px; height: 36px; border-radius: 50%; flex: none; display: grid; place-items: center; font-weight: 700; color: #fff; font-size: 14px; text-transform: uppercase; }
+    .avatar { position: relative; overflow: hidden; width: 36px; height: 36px; border-radius: 50%; flex: none; display: grid; place-items: center; font-weight: 700; color: #fff; font-size: 14px; text-transform: uppercase; }
+    .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .who { flex: 1; min-width: 0; display: grid; }
     .who .u { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .who .n { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -57,8 +60,42 @@
     li.empty { padding: 36px 16px; text-align: center; color: var(--muted); }
     li.empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
 
+    .accounts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .acct { display: inline-flex; align-items: center; gap: 2px; height: 34px; padding: 0 5px 0 0; border-radius: 99px;
+      border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow); }
+    .acct:hover { background: var(--surface-2); }
+    .acct-main { display: inline-flex; align-items: center; gap: 8px; height: 100%; padding: 0 6px 0 12px; border: 0; background: none;
+      color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; border-radius: 99px; }
+    .acct.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .acct .you { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); background: var(--accent-soft); padding: 2px 6px; border-radius: 99px; }
+    .acct .when { font-weight: 500; color: var(--faint); font-size: 12px; }
+    .acct .x { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); border: 0; background: none; cursor: pointer; font-size: 15px; line-height: 1; }
+    .acct .x:hover { background: var(--err-bg); color: var(--err-text); }
+    .accounts .label { font-size: 12.5px; color: var(--muted); margin-right: 2px; }
+    .changes { padding: 16px; display: grid; gap: 12px; }
+    .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .section-head h2 { margin: 0; font-size: 15px; }
+    .section-head span { font-size: 12.5px; color: var(--muted); }
+    .changes-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .changes .stat { box-shadow: none; background: var(--surface-2); }
+    .stat.gain .v { color: var(--good); }
+    .stat.loss .v { color: #e5484d; }
+    #changesNote { margin: 0; font-size: 13px; color: var(--muted); }
+    .chartcard { padding: 16px; display: grid; gap: 10px; }
+    .legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+    #chart svg { width: 100%; height: auto; display: block; }
+    #chart .grid { stroke: var(--border); }
+    #chart .axis { fill: var(--faint); font-size: 11px; }
+    #chart .l-followers { stroke: var(--accent); }
+    #chart .l-following { stroke: var(--accent-2); }
+    #chart .d-followers { fill: var(--accent); }
+    #chart .d-following { fill: var(--accent-2); }
+    #chartHint { margin: 0; font-size: 13px; color: var(--muted); }
+    .rate { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; padding: 14px 16px; font-size: 14px; }
+    .rate .btn { height: 34px; text-decoration: none; }
+    .footer { display: flex; justify-content: center; gap: 16px; align-items: center; font-size: 12px; color: var(--faint); }
     #infoLine { font-size: 13px; color: var(--muted); margin: 12px 2px 0; }
-    #statsLine { font-size: 12px; color: var(--faint); text-align: center; }
 
     #copiedNotice {
       position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
@@ -73,7 +110,7 @@
       <img src="icons/icon48.png" alt="">
       <div>
         <h1>Follower Checker</h1>
-        <p id="accountLine">Results</p>
+        <p><span id="accountLine">Results</span> <button class="btn-link me-btn" type="button" id="meBtn" hidden></button></p>
       </div>
       <div class="spacer"></div>
       <button class="icon-btn" id="darkToggle" type="button" title="Toggle dark mode" aria-label="Toggle dark mode">
@@ -98,17 +135,30 @@
     <div class="notice notice-error" id="errorBox" hidden></div>
     <div class="notice notice-warn" id="warnBox" hidden></div>
 
+    <nav class="accounts" id="accountBar" hidden aria-label="Tracked accounts"></nav>
+
     <div id="resultsArea" hidden>
       <div class="summary">
-        <button class="stat tab-button active" type="button" data-tab="dontFollowMeBack"><span class="k">Don't follow you back</span><span class="v" id="dontFollowMeBack-count">0</span></button>
-        <button class="stat tab-button" type="button" data-tab="iDontFollowBack"><span class="k">You don't follow back</span><span class="v" id="iDontFollowBack-count">0</span></button>
+        <button class="stat tab-button active" type="button" data-tab="dontFollowMeBack"><span class="k" id="k-dontFollowMeBack">Don't follow you back</span><span class="v" id="dontFollowMeBack-count">0</span></button>
+        <button class="stat tab-button" type="button" data-tab="iDontFollowBack"><span class="k" id="k-iDontFollowBack">You don't follow back</span><span class="v" id="iDontFollowBack-count">0</span></button>
         <button class="stat tab-button" type="button" data-tab="followers"><span class="k">Followers</span><span class="v" id="followers-count">0</span></button>
         <button class="stat tab-button" type="button" data-tab="followings"><span class="k">Following</span><span class="v" id="followings-count">0</span></button>
       </div>
       <p id="infoLine" hidden></p>
 
+      <section class="card changes" id="changesBox" hidden style="margin-top:18px;">
+        <div class="section-head"><h2>Since the last check</h2><span id="changesSince"></span></div>
+        <div class="changes-grid">
+          <button class="stat tab-button gain" type="button" data-tab="newFollowers"><span class="k">New followers</span><span class="v" id="newFollowers-count">0</span></button>
+          <button class="stat tab-button loss" type="button" data-tab="lostFollowers"><span class="k" id="k-lostFollowers">Unfollowed you</span><span class="v" id="lostFollowers-count">0</span></button>
+        </div>
+        <p id="changesNote" hidden></p>
+      </section>
+      <div class="notice notice-warn" id="historyNote" hidden style="margin-top:18px;"></div>
+
       <section class="card listcard" style="margin-top:18px;">
         <div class="toolbar">
+          <h2 id="listTitle" style="margin:0 4px 0 4px; font-size:15px; white-space:nowrap;"></h2>
           <label class="search">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
             <input id="search" type="search" placeholder="Search by username or name" autocomplete="off">
@@ -121,10 +171,30 @@
         <div id="iDontFollowBack" class="tab-content"><ul class="rows" id="iDontFollowBack-list"></ul></div>
         <div id="followers" class="tab-content"><ul class="rows" id="followers-list"></ul></div>
         <div id="followings" class="tab-content"><ul class="rows" id="followings-list"></ul></div>
+        <div id="newFollowers" class="tab-content"><ul class="rows" id="newFollowers-list"></ul></div>
+        <div id="lostFollowers" class="tab-content"><ul class="rows" id="lostFollowers-list"></ul></div>
+      </section>
+
+      <section class="card chartcard" style="margin-top:18px;">
+        <div class="section-head">
+          <h2>Over time</h2>
+          <div class="legend"><span><i style="background:var(--accent)"></i>Followers</span><span><i style="background:var(--accent-2)"></i>Following</span></div>
+        </div>
+        <div id="chart"></div>
+        <p id="chartHint" hidden></p>
       </section>
     </div>
 
-    <p id="statsLine" hidden></p>
+    <div class="rate card" id="rateBox" hidden>
+      <span>Finding this useful? A quick rating helps other people find it ⭐</span>
+      <a class="btn btn-primary" id="rateBtn" target="_blank" rel="noopener noreferrer">Rate it</a>
+      <button class="btn-link" type="button" id="rateLaterBtn">Not now</button>
+    </div>
+
+    <div class="footer">
+      <span id="statsLine" hidden></span>
+      <button class="btn-link" type="button" id="clearHistoryBtn" style="font-size:12px;">Clear history</button>
+    </div>
   </div>
   <div id="copiedNotice" hidden>Copied to clipboard</div>
   <script src="results.js"></script>

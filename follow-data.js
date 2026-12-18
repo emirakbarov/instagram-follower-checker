@@ -17,6 +17,8 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
         maxPasses: 4,
         onProgress: () => {},   // (text, state) -> state = { note, followers, following }
         shouldStop: () => false, // checked before every page; true = abandon the run
+        knownSelf: null,         // { id, username } of the logged-in account, from an earlier check
+        lookupMaxPages: 60,      // max pages walked per list when looking a friend up
         cookie: typeof document !== "undefined" ? document.cookie : "",
     }, options || {});
 
@@ -79,28 +81,73 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     if (!username) throw new Error("Please enter a username.");
 
     // ---- 1. username -> id (+ expected totals), cheapest route first ----
+    // Rule: never swap in a different account than the one typed. Every route below
+    // must match the typed username exactly; if none can, the check stops with an error.
     progress("Looking up @" + username + "...");
     const notes = [];
     let userId = null, expected = {}, warnings = [];
+    const same = (u) => String(u || "").toLowerCase() === username;
 
     const cookieId = (/(?:^|;\s*)ds_user_id=(\d+)/.exec(opts.cookie || "") || [])[1];
     if (!cookieId) {
         throw new Error("You don't seem to be logged in to Instagram in this tab. Log in at instagram.com and try again.");
     }
+    // the logged-in account's username, if a previous check confirmed it
+    const knownSelf = opts.knownSelf && opts.knownSelf.id === cookieId ? opts.knownSelf.username : null;
 
-    // a) your own account (by far the common case): 1 request gives username + totals
-    const self = await tryJson("https://www.instagram.com/api/v1/users/" + cookieId + "/info/", notes);
-    const su = self && self.user;
-    if (su && String(su.username).toLowerCase() === username) {
-        userId = cookieId;
-        expected = { followers: su.follower_count, following: su.following_count };
+    // a) your own account (the common case): 1 request gives username + totals
+    let selfUsername = knownSelf;
+    if (!knownSelf || same(knownSelf)) {
+        const self = await tryJson("https://www.instagram.com/api/v1/users/" + cookieId + "/info/", notes);
+        const su = self && self.user;
+        if (su && su.username) selfUsername = String(su.username).toLowerCase();
+        if (su && same(su.username)) {
+            userId = cookieId;
+            expected = { followers: su.follower_count, following: su.following_count };
+        }
     }
 
-    // b) someone else's account (or (a) failed): profile info gives id + totals
-    if (!userId) {
+    // b) someone else's account: find them in YOUR following (guaranteed for anyone
+    //    you follow), then a quick filtered search of your followers.
+    //    These list endpoints are the ones the whole check relies on, so they keep
+    //    working when the lookups below are rate-limited or retired. First ask
+    //    Instagram to filter by name; if it ignores the filter (the page comes back
+    //    with other names), walk the whole list page by page until we find them.
+    const findInMyList = async (kind) => {
+        const base = "https://www.instagram.com/api/v1/friendships/" + cookieId + "/" + kind + "/";
+        const res = await tryJson(base + "?count=50&search_surface=follow_list_page&query=" + encodeURIComponent(username), notes);
+        if (!res) return null;
+        const users = res.users || [];
+        const hit = users.find((x) => x && same(x.username));
+        if (hit) return hit;
+        const filtered = users.every((x) => x && String(x.username).toLowerCase().includes(username));
+        if (filtered) return null; // Instagram did filter: they're not in this list
+        if (kind !== "following") return null; // only your following is walked in full
+        let maxId = res.next_max_id || null, pages = 0;
+        while (maxId && pages < opts.lookupMaxPages) {
+            checkStop();
+            progress("Looking up @" + username + " in your " + kind + "...");
+            await sleep(jitter(opts.pageDelayMs));
+            const page = await tryJson(base + "?search_surface=follow_list_page&count=" + opts.pageSize + "&max_id=" + encodeURIComponent(maxId), notes);
+            if (!page) return null;
+            pages++;
+            const h = (page.users || []).find((x) => x && same(x.username));
+            if (h) return h;
+            maxId = page.next_max_id || null;
+        }
+        return null;
+    };
+    for (const kind of ["following", "followers"]) {
+        if (userId || same(selfUsername)) break;
+        const hit = await findInMyList(kind);
+        if (hit && (hit.pk || hit.pk_id || hit.id)) userId = String(hit.pk || hit.pk_id || hit.id);
+    }
+
+    // c) profile info gives id + totals
+    if (!userId && !same(selfUsername)) {
         const prof = await tryJson("https://www.instagram.com/api/v1/users/web_profile_info/?username=" + encodeURIComponent(username), notes);
         const p = prof && prof.data && prof.data.user;
-        if (p && p.id) {
+        if (p && p.id && (!p.username || same(p.username))) {
             userId = String(p.id);
             expected = {
                 followers: p.edge_followed_by && p.edge_followed_by.count,
@@ -109,19 +156,45 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
         }
     }
 
-    // c) both lookups failed but we know who's logged in: assume it's you, but only
-    //    if (a) didn't positively say the logged-in account is someone else
+    // d) Instagram's search, exact username match only
+    if (!userId && !same(selfUsername)) {
+        const res = await tryJson("https://www.instagram.com/api/v1/web/search/topsearch/?context=blended&include_reel=false&query=" + encodeURIComponent(username), notes);
+        const hit = res && (res.users || []).map((x) => x.user).find((x) => x && same(x.username));
+        if (hit && (hit.pk || hit.pk_id || hit.id)) userId = String(hit.pk || hit.pk_id || hit.id);
+    }
+
+    // e) last resort: the profile page itself, where the id sits next to the username
+    if (!userId && !same(selfUsername)) {
+        try {
+            const res = await fetch("https://www.instagram.com/" + encodeURIComponent(username) + "/", { credentials: "include" });
+            const html = res.ok ? await res.text() : "";
+            const esc = username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const m = new RegExp('"id":"(\\d+)"[^{}]{0,300}?"username":"' + esc + '"', "i").exec(html)
+                || new RegExp('"username":"' + esc + '"[^{}]{0,300}?"id":"(\\d+)"', "i").exec(html)
+                || /"profilePage_(\d+)"/.exec(html);
+            if (m) userId = m[1];
+            else notes.push("profile page: no id" + (res.ok ? "" : " (HTTP " + res.status + ")"));
+        } catch (e) { notes.push("profile page: " + e.message); }
+    }
+
+    // f) only for YOUR account, when the lookups were rate-limited: we know the
+    //    logged-in account is you because an earlier check confirmed its username
     let confirmed = !!userId;
-    if (!userId && !su) {
-        userId = cookieId; // almost always you: the lookup was just rate-limited
-        console.log("[Follower Checker] couldn't confirm @" + username + ", using the logged-in account:", notes);
+    if (!userId && same(selfUsername)) {
+        userId = cookieId;
+        console.log("[Follower Checker] couldn't refresh @" + username + "'s totals, using the logged-in account it was confirmed as:", notes);
+    }
+
+    if (userId === cookieId && !same(selfUsername) && selfUsername) {
+        // a lookup resolved to the logged-in account under a different name: refuse
+        userId = null;
     }
 
     if (!userId) {
         const rl = notes.some((n) => n.startsWith("HTTP 429"));
         throw new Error(rl
-            ? "Instagram is rate-limiting you right now. Wait about 15 minutes, then try once."
-            : "Couldn't find @" + username + ". Check the spelling. (" + notes.join(" | ") + ")");
+            ? "Instagram is rate-limiting lookups right now, so @" + username + " couldn't be found. Wait about 15 minutes, then try once."
+            : "Couldn't find @" + username + ". Check the spelling. If it's right, Instagram may be blocking lookups for a while; try again later. (" + notes.join(" | ") + ")");
     }
 
     // ---- 2. download a list, re-walking until all unique accounts are in ----
@@ -129,7 +202,9 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     // reshuffle between pages, so one pass is usually enough. (Instagram only allows
     // this sort on your own account; other lists use the default order.)
     const ownAccount = userId === cookieId;
-    const hidden = {};
+    const hidden = {}, everyone = {};
+    // Instagram's permanent account id: survives username changes
+    const idOf = (u) => String(u.pk || u.pk_id || u.id || u.username);
     const fetchList = async (kind, label, want) => {
         const byName = new Map();
         let size = opts.pageSize;
@@ -196,11 +271,14 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
         if (typeof want === "number" && byName.size < want && dupesByPass.at(-1) > 0) {
             warnings.push(label + ": found " + byName.size + " of " + want + " accounts. Instagram didn't return the rest, so a few people may be in the wrong list.");
         }
+        // full, unfiltered list for history snapshots (so hiding verified accounts
+        // never looks like people unfollowing): [id, username, full name]
+        everyone[kind] = [...byName.values()].map((u) => [idOf(u), u.username, u.full_name || "", u.profile_pic_url || ""]);
         const list = [];
         hidden[kind] = 0;
         for (const u of byName.values()) {
             if (removeVerifiedAccounts && u.is_verified) { hidden[kind]++; continue; }
-            list.push({ username: u.username, full_name: u.full_name || "" });
+            list.push({ id: idOf(u), username: u.username, full_name: u.full_name || "", pic: u.profile_pic_url || "" });
         }
         return list;
     };
@@ -222,11 +300,14 @@ async function fetchFollowData(inputtedUsername, removeVerifiedAccounts, options
     console.log("[Follower Checker] stats", stats);
     const meta = {
         username,
+        selfAccount: selfUsername ? { id: cookieId, username: selfUsername } : null,
+        accountId: String(userId),
+        ownAccount,
         confirmed,
         hiddenVerified: removeVerifiedAccounts ? hidden : null,
         finishedAt: Date.now(),
     };
-    return { followers, followings, dontFollowMeBack, iDontFollowBack, warnings, stats, meta };
+    return { followers, followings, dontFollowMeBack, iDontFollowBack, warnings, stats, meta, everyone };
 }
 
 if (typeof module !== "undefined") module.exports = { fetchFollowData };
